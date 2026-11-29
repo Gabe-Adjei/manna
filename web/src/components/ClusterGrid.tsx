@@ -7,14 +7,10 @@ interface Props {
   onHoverJob: (job: string | null) => void
 }
 
-export function ClusterGrid({ frame, hoveredJob, onHoverJob }: Props) {
-  const jobs = new Map((frame.jobs ?? []).map((j) => [j.id, j]))
-  const racks = new Map<string, typeof frame.nodes>()
-  for (const n of frame.nodes) racks.set(n.rack, [...(racks.get(n.rack) ?? []), n])
-  const hovered = hoveredJob ? jobs.get(hoveredJob) : undefined
-
+/** What the squares mean. Shown once above one grid, or above a pair of grids. */
+export function GridLegend() {
   return (
-    <div>
+    <>
       <p className="card-help">
         Each square is one GPU. The label inside is the job using it. Hover a square or a job
         to see all of that job's parts.
@@ -27,6 +23,18 @@ export function ClusterGrid({ frame, hoveredJob, onHoverJob }: Props) {
           <i className="swatch fragmented" aria-hidden />Free, but scattered
         </span>
       </div>
+    </>
+  )
+}
+
+export function ClusterGrid({ frame, hoveredJob, onHoverJob }: Props) {
+  const jobs = new Map((frame.jobs ?? []).map((j) => [j.id, j]))
+  const racks = new Map<string, typeof frame.nodes>()
+  for (const n of frame.nodes) racks.set(n.rack, [...(racks.get(n.rack) ?? []), n])
+  const hovered = hoveredJob ? jobs.get(hoveredJob) : undefined
+
+  return (
+    <div>
       <div className="racks">
         {[...racks].map(([rack, nodes]) => (
           <div className="rack" key={rack}>

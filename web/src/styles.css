@@ -290,3 +290,43 @@ td .badge { white-space: nowrap; }
   .seg { flex-wrap: wrap; }
   .controls .buttons { flex-wrap: wrap; }
 }
+
+/* ---- Side-by-side comparison ---- */
+.card-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.card-head h2 { margin: 0; }
+.log .seg { margin-bottom: 10px; }
+
+/* What to watch for, one line per scheduler */
+.watch-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 6px 0 0; }
+.watch-list dt { font-weight: 600; color: var(--ink); }
+.watch-list dd { margin: 0; }
+
+/* Scoreboard */
+.scoreboard table { font-size: 14px; }
+.scoreboard th[scope="row"] { font-weight: 600; color: var(--ink); white-space: normal; min-width: 180px; }
+.scoreboard td { font-size: 15px; }
+.scoreboard td.win { font-weight: 700; color: var(--ink); background: var(--good-wash); }
+.scoreboard .check { color: var(--active); }
+.lane-head { font-size: 14px; color: var(--ink) !important; }
+
+/* Lanes */
+.lanes { display: grid; gap: 16px; margin-top: 4px; }
+.lanes.n2.side { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 900px) { .lanes.n2.side { grid-template-columns: minmax(0, 1fr); } }
+.lane-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lane-chart { min-width: 0; }
+/* Stacked: each scheduler gets the full width, grid beside a wide chart. */
+.lanes.stacked .lane-body { display: grid; grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .lanes.stacked .lane-body { grid-template-columns: minmax(0, 1fr); } }
+.lane { border: 1px solid var(--ring); border-radius: 10px; padding: 12px; background: var(--page); min-width: 0;
+  display: flex; flex-direction: column; gap: 10px; }
+.lane-title { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+.lane-title::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.lane.gpu-scheduler .lane-title::before { background: var(--active); }
+.lane-sub { margin: 4px 0 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.lane .racks { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.lane .hover-line { margin-top: 0; }
+.narrator.compact { padding: 10px 12px; border-left-width: 4px; }
+.narrator.compact .narrator-head { font-size: 15px; }
+.narrator.compact p { font-size: 13px; }
+.lane-chart-legend { margin: 12px 0 0; }

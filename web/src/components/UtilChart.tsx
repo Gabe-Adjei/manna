@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { HistoryPoint } from '../types'
 
 const H = 220
@@ -26,12 +26,18 @@ function niceTicks(max: number, count: number): number[] {
 }
 
 /** Stacked area: GPUs doing useful work (bottom) and stranded GPUs (top), out of total capacity. */
-export function UtilChart({ history }: { history: HistoryPoint[] }) {
+export function UtilChart({ history, until, showLegend = true }: {
+  history: HistoryPoint[]
+  /** Shared right edge of the time axis, so charts placed side by side line up. */
+  until?: number
+  showLegend?: boolean
+}) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
+  const hatchId = `hatch-${useId().replace(/:/g, '')}`
   const total = history[0]?.total ?? 32
   // Each tick's value holds until the next tick, so the plot runs to last tick + 1.
-  const tMax = Math.max(10, history.length ? history[history.length - 1].t + 1 : 0)
+  const tMax = Math.max(10, until ?? 0, history.length ? history[history.length - 1].t + 1 : 0)
   const iw = width - M.left - M.right
   const ih = H - M.top - M.bottom
   const x = (t: number) => M.left + (t / tMax) * iw
@@ -64,14 +70,16 @@ export function UtilChart({ history }: { history: HistoryPoint[] }) {
 
   return (
     <div className="chart" ref={ref}>
-      <div className="legend">
-        <span><i className="swatch active" aria-hidden />Working</span>
-        <span><i className="swatch stranded" aria-hidden />Wasted</span>
-        <span className="muted">Empty space below the dashed line is free GPUs. Across the bottom: steps.</span>
-      </div>
+      {showLegend && (
+        <div className="legend">
+          <span><i className="swatch active" aria-hidden />Working</span>
+          <span><i className="swatch stranded" aria-hidden />Wasted</span>
+          <span className="muted">Empty space below the dashed line is free GPUs. Across the bottom: steps.</span>
+        </div>
+      )}
       <svg width={width} height={H} role="img" aria-label="GPUs working and wasted over time">
         <defs>
-          <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <pattern id={hatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <rect width="6" height="6" fill="var(--stranded)" />
             <line x1="0" y1="0" x2="0" y2="6" stroke="var(--stranded-ink)" strokeWidth="2" />
           </pattern>
@@ -86,7 +94,7 @@ export function UtilChart({ history }: { history: HistoryPoint[] }) {
           <text key={t} x={x(t)} y={H - 8} textAnchor="middle" className="axis-text">{t}</text>
         ))}
         <path d={area(() => 0, (p) => p.active)} fill="var(--active)" />
-        <path d={area((p) => p.active, (p) => p.active + p.stranded)} fill="url(#hatch)" />
+        <path d={area((p) => p.active, (p) => p.active + p.stranded)} fill={`url(#${hatchId})`} />
         <path d={line((p) => p.active)} className="seam" />
         <line x1={M.left} x2={M.left + iw} y1={y(total)} y2={y(total)} className="capacity" />
         <text x={M.left + iw + 6} y={y(total)} dy="0.32em" className="axis-text">all {total}</text>

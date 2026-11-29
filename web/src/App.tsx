@@ -1,85 +1,120 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { loadSim, type Run, type Sim } from './engine'
-import type { Frame, HistoryPoint, PolicyInfo, ScenarioInfo, SimEvent, Summary } from './types'
-import { ClusterGrid } from './components/ClusterGrid'
+import type { Frame, HistoryPoint, ScenarioInfo, SimEvent, Summary } from './types'
+import { ClusterGrid, GridLegend } from './components/ClusterGrid'
 import { UtilChart } from './components/UtilChart'
 import { JobTable } from './components/JobTable'
 import { EventLog } from './components/EventLog'
-import { StatTiles } from './components/StatTiles'
 import { Intro } from './components/Intro'
+import { Scoreboard } from './components/Scoreboard'
 import { isStuck, narrate, POLICY_LABEL, SPEEDS, STORIES } from './explain'
 
 const MAX_EVENTS = 300
+// Left to right: the baseline, then ours. Lanes for policies the build lacks are dropped.
+const LANE_POLICIES = ['kube-default', 'gpu-scheduler']
 
 // Deep links: ?scenario=stranding&t=20 opens a scenario fast-forwarded to step 20.
 const params = new URLSearchParams(window.location.search)
 const num = (k: string, d: number) => Math.max(0, Math.floor(Number(params.get(k)) || d))
 
+/** One scheduler running the current story. */
+interface Lane {
+  policy: string
+  frame: Frame
+  summary: Summary
+  history: HistoryPoint[]
+  events: SimEvent[]
+}
+
+const laneFinished = (l: Lane) => l.frame.done || isStuck(l.frame)
+
+type Layout = 'side' | 'stacked'
+const LAYOUT_KEY = 'gpusched.layout'
+function readLayout(): Layout {
+  try { return localStorage.getItem(LAYOUT_KEY) === 'stacked' ? 'stacked' : 'side' } catch { return 'side' }
+}
+
+function advance(run: Run, prev: Lane | null, policy: string): Lane {
+  const f = run.step()
+  return {
+    policy,
+    frame: f,
+    summary: run.summary(),
+    history: [...(prev?.history ?? []), { t: f.time, active: f.metrics.activeGPUs, stranded: f.metrics.strandedGPUs, total: f.metrics.totalGPUs }],
+    events: f.events?.length ? [...(prev?.events ?? []), ...f.events].slice(-MAX_EVENTS) : prev?.events ?? [],
+  }
+}
+
 export default function App() {
   const [sim, setSim] = useState<Sim | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [scenarios, setScenarios] = useState<ScenarioInfo[]>([])
-  const [policies, setPolicies] = useState<PolicyInfo[]>([])
+  const [lanePolicies, setLanePolicies] = useState<string[]>([])
 
   const [scenario, setScenario] = useState(params.get('scenario') ?? 'deadlock')
-  const [policy, setPolicy] = useState('kube-default')
   const [seed, setSeed] = useState(num('seed', 1) || 1)
   const [mixedJobs, setMixedJobs] = useState(num('jobs', 60) || 60)
   const fastForward = useRef(num('t', 0))
 
-  const runRef = useRef<Run | null>(null)
-  const [frame, setFrame] = useState<Frame | null>(null)
-  const [summary, setSummary] = useState<Summary | null>(null)
-  const [history, setHistory] = useState<HistoryPoint[]>([])
-  const [events, setEvents] = useState<SimEvent[]>([])
+  // Runs and lanes live in refs so a step never runs twice (React may call state
+  // updaters twice in development); the state copy is only for rendering.
+  const runsRef = useRef<Run[]>([])
+  const lanesRef = useRef<Lane[]>([])
+  const [lanes, setLanes] = useState<Lane[]>([])
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(4)
   const [hoveredJob, setHoveredJob] = useState<string | null>(null)
+  const [detailLane, setDetailLane] = useState(LANE_POLICIES[LANE_POLICIES.length - 1])
   const [runError, setRunError] = useState<string | null>(null)
+  const [layout, setLayoutState] = useState<Layout>(readLayout)
+  const setLayout = (l: Layout) => {
+    setLayoutState(l)
+    try { localStorage.setItem(LAYOUT_KEY, l) } catch { /* storage unavailable */ }
+  }
 
   useEffect(() => {
     loadSim()
       .then((s) => {
         setSim(s)
         setScenarios(s.scenarios())
-        setPolicies(s.policies())
+        const available = new Set(s.policies().filter((p) => p.available).map((p) => p.name))
+        setLanePolicies(LANE_POLICIES.filter((p) => available.has(p)))
       })
       .catch((e: unknown) => setLoadError(String(e)))
   }, [])
 
-  const step = useCallback((): Frame | null => {
-    const run = runRef.current
-    if (!run) return null
-    const f = run.step()
-    setFrame(f)
-    setSummary(run.summary())
-    setHistory((h) => [...h, { t: f.time, active: f.metrics.activeGPUs, stranded: f.metrics.strandedGPUs, total: f.metrics.totalGPUs }])
-    if (f.events?.length) setEvents((ev) => [...ev, ...f.events!].slice(-MAX_EVENTS))
-    if (f.done || isStuck(f)) setPlaying(false)
-    return f
+  /** Advances every scheduler that is not finished by one step, in lockstep. */
+  const step = useCallback(() => {
+    if (!runsRef.current.length) return
+    const next = lanesRef.current.map((l, i) => (laneFinished(l) ? l : advance(runsRef.current[i], l, l.policy)))
+    lanesRef.current = next
+    setLanes(next)
+    if (next.every(laneFinished)) setPlaying(false)
   }, [])
 
   const reset = useCallback(() => {
-    if (!sim) return
-    runRef.current?.dispose()
-    runRef.current = null
+    if (!sim || !lanePolicies.length) return
+    runsRef.current.forEach((r) => r.dispose())
+    runsRef.current = []
+    lanesRef.current = []
     setPlaying(false)
-    setHistory([])
-    setEvents([])
-    setFrame(null)
-    setSummary(null)
+    setLanes([])
     try {
-      runRef.current = sim.create(scenario, policy, seed, mixedJobs)
+      runsRef.current = lanePolicies.map((p) => sim.create(scenario, p, seed, mixedJobs))
+      // Step 0: arrivals and the first scheduling decision.
+      lanesRef.current = runsRef.current.map((r, i) => advance(r, null, lanePolicies[i]))
+      for (let i = 0; i < fastForward.current && !lanesRef.current.every(laneFinished); i++) {
+        lanesRef.current = lanesRef.current.map((l, j) => (laneFinished(l) ? l : advance(runsRef.current[j], l, l.policy)))
+      }
+      setLanes(lanesRef.current)
       setRunError(null)
-      let f = step() // step 0: arrivals and the first scheduling decision
-      for (let i = 0; i < fastForward.current && f && !f.done && !isStuck(f); i++) f = step()
     } catch (e) {
       setRunError(String(e))
     }
-  }, [sim, scenario, policy, seed, mixedJobs, step])
+  }, [sim, lanePolicies, scenario, seed, mixedJobs])
 
   useEffect(reset, [reset])
-  useEffect(() => () => runRef.current?.dispose(), [])
+  useEffect(() => () => runsRef.current.forEach((r) => r.dispose()), [])
 
   useEffect(() => {
     if (!playing) return
@@ -87,7 +122,7 @@ export default function App() {
     return () => window.clearInterval(id)
   }, [playing, speed, step])
 
-  const finished = !!frame && (frame.done || isStuck(frame))
+  const finished = lanes.length > 0 && lanes.every(laneFinished)
   const restart = useCallback(() => { fastForward.current = 0; reset() }, [reset])
 
   // Keyboard: Space plays or pauses, the right arrow steps, R restarts.
@@ -106,7 +141,11 @@ export default function App() {
   const pick = (name: string) => { fastForward.current = 0; setScenario(name) }
   const story = STORIES[scenario]
   const current = scenarios.find((s) => s.name === scenario)
-  const narration = frame ? narrate(frame) : null
+  const now = lanes.length ? Math.max(...lanes.map((l) => l.frame.time)) : 0
+  // Charts share one time axis so the two lines up step for step.
+  const until = lanes.length ? Math.max(...lanes.map((l) => l.history[l.history.length - 1].t + 1)) : 0
+  const detail = lanes.find((l) => l.policy === detailLane) ?? lanes[lanes.length - 1]
+  const label = (p: string) => POLICY_LABEL[p] ?? p
 
   if (loadError) {
     return <main className="page"><p className="error">Could not load the scheduler: {loadError}</p></main>
@@ -118,8 +157,8 @@ export default function App() {
         <h1>GPU Scheduler Lab</h1>
         <p className="lede">
           When many AI jobs share a cluster of GPUs, something has to decide which job gets which
-          GPU. That is the scheduler. Watch how Kubernetes' default scheduler wastes GPUs, then
-          switch to our scheduler and see the difference, live in your browser.
+          GPU. That is the scheduler. Watch Kubernetes' default scheduler and ours run the same
+          jobs side by side, live in your browser.
         </p>
       </header>
 
@@ -145,35 +184,26 @@ export default function App() {
       </section>
 
       <section aria-labelledby="watch-h">
-        <h2 className="step-h" id="watch-h"><span className="step-n">2</span>Press Play and watch</h2>
+        <h2 className="step-h" id="watch-h"><span className="step-n">2</span>Press Play and compare</h2>
         <div className="controls" aria-label="Playback controls">
           <div className="buttons">
-            <button className="primary big" onClick={() => setPlaying((p) => !p)} disabled={!frame || finished}>
+            <button className="primary big" onClick={() => setPlaying((p) => !p)} disabled={!lanes.length || finished}>
               {playing ? '❚❚ Pause' : '▶ Play'}
             </button>
-            <button onClick={() => step()} disabled={!frame || finished || playing} title="Move forward one step (→ key)">
+            <button onClick={step} disabled={!lanes.length || finished || playing} title="Move forward one step (→ key)">
               +1 step
             </button>
             <button onClick={restart} disabled={!sim} title="Start this story over (R key)">↺ Restart</button>
           </div>
           <div className="clock" aria-live="off">
             <span className="clock-label">Step</span>
-            <span className="clock-value tnum">{frame?.time ?? 0}</span>
+            <span className="clock-value tnum">{now}</span>
           </div>
           <div className="seg" role="radiogroup" aria-label="Speed">
             {SPEEDS.map((s) => (
               <button key={s.value} role="radio" aria-checked={speed === s.value}
                 className={speed === s.value ? 'on' : undefined} onClick={() => setSpeed(s.value)}>
                 {s.label}
-              </button>
-            ))}
-          </div>
-          <div className="seg" role="radiogroup" aria-label="Scheduler">
-            {policies.map((p) => (
-              <button key={p.name} role="radio" aria-checked={policy === p.name} disabled={!p.available}
-                className={policy === p.name ? 'on' : undefined} onClick={() => setPolicy(p.name)}
-                title={p.available ? `Schedule with: ${POLICY_LABEL[p.name] ?? p.title}` : 'Coming soon'}>
-                {POLICY_LABEL[p.name] ?? p.title}{!p.available && <span className="soon">soon</span>}
               </button>
             ))}
           </div>
@@ -191,45 +221,88 @@ export default function App() {
             </div>
           )}
         </div>
-        <p className="kbd-hint muted small">Keyboard: Space to play or pause, → for one step, R to restart. A step is one tick of the simulation's clock.</p>
+        <p className="kbd-hint muted small">
+          Both schedulers get exactly the same jobs at the same times. Keyboard: Space to play or
+          pause, → for one step, R to restart.
+        </p>
 
         {runError && <p className="error">{runError}</p>}
         {!sim && !loadError && <p className="muted">Loading the scheduler…</p>}
 
-        {narration && (
-          <div className={`narrator ${narration.tone}`} role="status" aria-live="polite">
-            <div className="narrator-label">What is happening now</div>
-            <p className="narrator-head">{narration.headline}</p>
-            {narration.details.map((d) => <p key={d}>{d}</p>)}
+        {story ? (
+          <div className="watch">
+            <b>What to watch for</b>
+            <dl className="watch-list">
+              <dt>{label('kube-default')}</dt><dd>{story.watch}</dd>
+              {lanePolicies.includes('gpu-scheduler') && <><dt>{label('gpu-scheduler')}</dt><dd>{story.watchOurs}</dd></>}
+            </dl>
           </div>
-        )}
-        {(story || current) && (
-          <p className="watch"><b>What to watch for:</b> {(policy === 'gpu-scheduler' ? story?.watchOurs : story?.watch) ?? current?.description}</p>
-        )}
+        ) : current && <p className="watch"><b>What to watch for:</b> {current.description}</p>}
       </section>
 
-      {frame && (
+      {lanes.length > 0 && (
         <>
-          <StatTiles frame={frame} summary={summary} />
-          <div className="two-col">
-            <section className="card">
-              <h2>The cluster: {frame.metrics.totalGPUs} GPUs</h2>
-              <ClusterGrid frame={frame} hoveredJob={hoveredJob} onHoverJob={setHoveredJob} />
-            </section>
-            <section className="card">
-              <h2>GPUs working over time</h2>
-              <p className="card-help">More blue is better. Orange is GPUs that are reserved but doing nothing.</p>
-              <UtilChart history={history} />
-            </section>
-          </div>
-          <section className="card">
-            <h2>Jobs</h2>
-            <JobTable jobs={frame.jobs ?? []} hoveredJob={hoveredJob} onHoverJob={setHoveredJob} />
+          <Scoreboard lanes={lanes} />
+
+          <section className="card" aria-label="The two clusters">
+            <div className="card-head">
+              <h2>The cluster: {lanes[0].frame.metrics.totalGPUs} GPUs, run two ways</h2>
+              {lanes.length > 1 && (
+                <div className="seg" role="radiogroup" aria-label="Layout">
+                  {([['side', 'Side by side'], ['stacked', 'Stacked']] as const).map(([v, text]) => (
+                    <button key={v} role="radio" aria-checked={layout === v}
+                      className={layout === v ? 'on' : undefined} onClick={() => setLayout(v)}>
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <GridLegend />
+            <div className={`lanes n${lanes.length} ${layout}`}>
+              {lanes.map((l) => {
+                const n = narrate(l.frame)
+                return (
+                  <div className={`lane ${l.policy}`} key={l.policy}>
+                    <h3 className="lane-title">{label(l.policy)}</h3>
+                    <div className={`narrator compact ${n.tone}`} role="status" aria-live="polite">
+                      <p className="narrator-head">{n.headline}</p>
+                      {n.details.map((d) => <p key={d}>{d}</p>)}
+                    </div>
+                    <div className="lane-body">
+                      <ClusterGrid frame={l.frame} hoveredJob={hoveredJob} onHoverJob={setHoveredJob} />
+                      <div className="lane-chart">
+                        <h4 className="lane-sub">GPUs working over time</h4>
+                        <UtilChart history={l.history} until={until} showLegend={false} />
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="legend lane-chart-legend">
+              <span><i className="swatch active" aria-hidden />Working</span>
+              <span><i className="swatch stranded" aria-hidden />Wasted</span>
+              <span className="muted">In the charts, more blue is better. Across the bottom: steps.</span>
+            </div>
           </section>
-          <details className="card log">
-            <summary><h2>Step-by-step log</h2></summary>
-            <EventLog events={events} />
-          </details>
+
+          {detail && (
+            <section className="card">
+              <div className="card-head">
+                <h2>Jobs</h2>
+                <LanePicker lanes={lanes} value={detail.policy} onChange={setDetailLane} label={label} />
+              </div>
+              <JobTable jobs={detail.frame.jobs ?? []} hoveredJob={hoveredJob} onHoverJob={setHoveredJob} />
+            </section>
+          )}
+          {detail && (
+            <details className="card log">
+              <summary><h2>Step-by-step log</h2></summary>
+              <LanePicker lanes={lanes} value={detail.policy} onChange={setDetailLane} label={label} />
+              <EventLog events={detail.events} />
+            </details>
+          )}
         </>
       )}
 
@@ -245,5 +318,25 @@ export default function App() {
         </dl>
       </footer>
     </main>
+  )
+}
+
+/** Switches the Jobs table and the log between schedulers. */
+function LanePicker({ lanes, value, onChange, label }: {
+  lanes: Lane[]
+  value: string
+  onChange: (p: string) => void
+  label: (p: string) => string
+}) {
+  if (lanes.length < 2) return null
+  return (
+    <div className="seg" role="radiogroup" aria-label="Show details for">
+      {lanes.map((l) => (
+        <button key={l.policy} role="radio" aria-checked={value === l.policy}
+          className={value === l.policy ? 'on' : undefined} onClick={() => onChange(l.policy)}>
+          {label(l.policy)}
+        </button>
+      ))}
+    </div>
   )
 }
