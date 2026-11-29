@@ -1,3 +1,5 @@
+# Local cluster shape for kind: one control plane and 4 workers. hack/fake-gpus.sh
+# then gives each worker 8 emulated GPUs and puts 2 workers in each rack.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:

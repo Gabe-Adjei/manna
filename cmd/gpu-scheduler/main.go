@@ -12,6 +12,8 @@ import (
 // Set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// main parses flags and starts the scheduler. For now it only logs that it started;
+// the Kubernetes connection (informers, binding pods, leader election) is Phase 5.
 func main() {
 	schedulerName := flag.String("scheduler-name", "gpu-scheduler", "pods with this spec.schedulerName are scheduled by us")
 	showVersion := flag.Bool("version", false, "print version and exit")

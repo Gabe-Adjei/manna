@@ -1,12 +1,16 @@
+// The scoreboard: key numbers for each scheduler side by side, better value marked.
 import type { Frame, Summary } from '../types'
 import { isStuck, POLICY_LABEL } from '../explain'
 
+// LaneScore is what the scoreboard needs from one scheduler: its latest frame and summary.
 export interface LaneScore {
   policy: string
   frame: Frame
   summary: Summary | null
 }
 
+// Row is one line of the scoreboard: how to read the number from a lane, how to
+// show it, and whether higher or lower is better.
 interface Row {
   label: string
   help: string
@@ -16,10 +20,12 @@ interface Row {
   better: 'higher' | 'lower'
 }
 
+// total is how many jobs are in the story.
 const total = (l: LaneScore) => (l.frame.jobs ?? []).length
 // Summary.neverRan counts jobs not yet started, including ones still to arrive.
 const started = (l: LaneScore) => !!l.summary && l.summary.jobs - l.summary.neverRan > 0
 
+// The numbers compared, top to bottom.
 const ROWS: Row[] = [
   {
     label: 'GPUs working now',

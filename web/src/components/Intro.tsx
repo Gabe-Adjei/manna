@@ -1,7 +1,11 @@
+// The "How this works, in 30 seconds" box at the top of the page.
 import { useState } from 'react'
 
+// Where the page remembers that this viewer closed the intro.
 const KEY = 'gpusched.intro.closed'
 
+// readClosed reports whether the viewer closed the intro before. Storage can be
+// blocked, so it falls back to showing it.
 function readClosed(): boolean {
   try { return localStorage.getItem(KEY) === '1' } catch { return false }
 }

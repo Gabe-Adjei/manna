@@ -1,15 +1,20 @@
+// The jobs table: one row per job, problem jobs first.
 import { useState } from 'react'
 import type { JobState, JobView } from '../types'
 import { needs, statusText, whyText } from '../explain'
 
+// Sort order for the table: problem jobs first, finished jobs last.
 const ORDER: Record<JobState, number> = { partial: 0, running: 1, pending: 2, waiting: 3, done: 4 }
 
+// Props for JobTable. hoveredJob is shared with the grids.
 interface Props {
   jobs: JobView[]
   hoveredJob: string | null
   onHoverJob: (job: string | null) => void
 }
 
+// JobTable lists every job with its size, status, progress and a plain-language
+// reason when it is waiting.
 export function JobTable({ jobs, hoveredJob, onHoverJob }: Props) {
   const [hideDone, setHideDone] = useState(false)
   const rows = jobs

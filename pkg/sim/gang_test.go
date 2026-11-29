@@ -1,5 +1,8 @@
 package sim_test
 
+// Scenario-level tests for gpu-scheduler: it never strands a GPU, resolves the
+// deadlock, lets small jobs backfill, and packing fixes fragmentation.
+
 import (
 	"testing"
 
@@ -7,6 +10,7 @@ import (
 	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
 )
 
+// gangEngine builds a simulator for s driven by gpu-scheduler.
 func gangEngine(t *testing.T, s sim.Scenario) *sim.Engine {
 	t.Helper()
 	e, err := sim.New(s.Nodes, s.Jobs, core.NewScheduler())

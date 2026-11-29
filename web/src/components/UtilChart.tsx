@@ -1,9 +1,14 @@
+// The "GPUs working over time" chart: working GPUs (blue) and wasted GPUs (orange)
+// stacked under the capacity line.
 import { useEffect, useId, useRef, useState } from 'react'
 import type { HistoryPoint } from '../types'
 
+// Chart height in pixels.
 const H = 220
+// Margins around the plot area, leaving room for axis labels and the right-hand labels.
 const M = { top: 12, right: 76, bottom: 26, left: 34 }
 
+// useWidth tracks the width of an element so the chart can fill its container.
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null)
   const [w, setW] = useState(600)
@@ -16,6 +21,7 @@ function useWidth<T extends HTMLElement>() {
   return [ref, w] as const
 }
 
+// niceTicks picks round axis labels (1, 2, 5 or 10 times a power of ten) from 0 to max.
 function niceTicks(max: number, count: number): number[] {
   const raw = max / count
   const mag = 10 ** Math.floor(Math.log10(raw || 1))

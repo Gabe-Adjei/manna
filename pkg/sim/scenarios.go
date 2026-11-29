@@ -1,5 +1,8 @@
 package sim
 
+// Workloads to replay: the cluster shape, hand-built scenarios that each expose one
+// failure of the default scheduler, and a random mixed workload at a chosen load.
+
 import (
 	"fmt"
 	"math"
@@ -46,6 +49,7 @@ type Scenario struct {
 	Jobs        []JobSpec    `json:"jobs"`
 }
 
+// job is shorthand for a JobSpec with pods identical pods of gpusPerPod GPUs each.
 func job(id, queue string, arrival int64, pods int, gpusPerPod, duration int64) JobSpec {
 	return JobSpec{ID: id, Queue: queue, Arrival: arrival, Pods: pods, PerPod: PerGPU(gpusPerPod), Duration: duration}
 }
@@ -165,6 +169,7 @@ func MixedAtLoad(seed uint64, n int, load float64) Scenario {
 	}
 }
 
+// pickClass maps a random number in [0, 1) to a job class according to the shares in mix.
 func pickClass(p float64) jobClass {
 	for _, c := range mix {
 		if p < c.share {

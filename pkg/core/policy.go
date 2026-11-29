@@ -1,5 +1,8 @@
 package core
 
+// Policy is the interface every scheduler implements, plus the Decision it returns:
+// which pods to bind where, which to evict, and why the rest are waiting.
+
 import (
 	"cmp"
 	"slices"

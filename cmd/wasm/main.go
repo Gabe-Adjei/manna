@@ -16,17 +16,22 @@ import (
 	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
 )
 
+// policyInfo describes a scheduler to the dashboard: its id, display title, and
+// whether this build includes it.
 type policyInfo struct {
 	Name      string `json:"name"`
 	Title     string `json:"title"`
 	Available bool   `json:"available"`
 }
 
+// policies are the schedulers the dashboard can choose from.
 var policies = []policyInfo{
 	{Name: "kube-default", Title: "Default kube-scheduler", Available: true},
 	{Name: "gpu-scheduler", Title: "gpu-scheduler", Available: true},
 }
 
+// newPolicy creates the named scheduler. seed only affects the default scheduler,
+// which breaks ties at random like the real kube-scheduler.
 func newPolicy(name string, seed uint64) (core.Policy, error) {
 	switch name {
 	case "kube-default":
@@ -42,6 +47,7 @@ var (
 	nextID  = 1
 )
 
+// toJSON encodes v as a JSON string for JavaScript, or an {"error": ...} object.
 func toJSON(v any) any {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -50,11 +56,13 @@ func toJSON(v any) any {
 	return string(b)
 }
 
+// errJSON wraps an error as {"error": "..."}, which the dashboard turns back into an exception.
 func errJSON(err error) any {
 	b, _ := json.Marshal(map[string]string{"error": err.Error()})
 	return string(b)
 }
 
+// scenario finds a built-in scenario by name. "mixed" is generated from the seed and job count.
 func scenario(name string, seed uint64, jobs int) (sim.Scenario, error) {
 	if name == "mixed" {
 		return sim.Mixed(seed, jobs), nil
@@ -67,6 +75,7 @@ func scenario(name string, seed uint64, jobs int) (sim.Scenario, error) {
 	return sim.Scenario{}, fmt.Errorf("unknown scenario %q", name)
 }
 
+// engine looks up a running simulation by the numeric id the dashboard passes in.
 func engine(args []js.Value) (*sim.Engine, error) {
 	if len(args) < 1 {
 		return nil, fmt.Errorf("missing engine id")
@@ -78,6 +87,8 @@ func engine(args []js.Value) (*sim.Engine, error) {
 	return e, nil
 }
 
+// main registers the gpusim object on the page and then blocks forever, because the
+// Go functions must stay alive for JavaScript to call them.
 func main() {
 	api := map[string]any{
 		// scenarios() -> [{name, title, description, jobs}]

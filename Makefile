@@ -1,3 +1,6 @@
+# Common tasks. Run `make <target>`, e.g. `make test` or `make web-dev`.
+
+# Settings you can override, e.g. `make kind-up CLUSTER=test`.
 CLUSTER   ?= gpu-sched
 IMG       ?= gpu-scheduler:dev
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -5,38 +8,50 @@ LDFLAGS   := -s -w -X main.version=$(VERSION)
 
 .PHONY: all build test vet fmt lint docker-build kind-up kind-down fake-gpus kind-load gpus wasm web-deps web-dev web-build clean
 
+# Everything CI checks: formatting and vet, tests, then build.
 all: lint test build
 
+# Build the binaries in cmd/ into bin/.
 build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
 
+# Run all Go tests with the race detector and coverage.
 test:
 	go test -race -cover ./...
 
+# Catch common Go mistakes.
 vet:
 	go vet ./...
 
+# Reformat all Go code.
 fmt:
 	gofmt -s -w .
 
+# Fail if any Go file is not gofmt-formatted.
 lint: vet
 	@test -z "$$(gofmt -l .)" || (echo "gofmt needed:"; gofmt -l .; exit 1)
 
+# Build the scheduler container image.
 docker-build:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMG) .
 
+# Create a local Kubernetes cluster (4 workers) with emulated GPUs and rack labels.
 kind-up:
 	CLUSTER=$(CLUSTER) ./hack/kind-up.sh
 
+# Delete the local cluster.
 kind-down:
 	kind delete cluster --name $(CLUSTER)
 
+# Re-apply the emulated GPUs and labels (needed again after a kubelet restart).
 fake-gpus:
 	CLUSTER=$(CLUSTER) ./hack/fake-gpus.sh
 
+# Copy the scheduler image into the local cluster.
 kind-load: docker-build
 	kind load docker-image $(IMG) --name $(CLUSTER)
 
+# Show each node with its GPU count, rack and GPU model.
 gpus:
 	@kubectl --context kind-$(CLUSTER) get nodes \
 	  -o custom-columns='NODE:.metadata.name,GPUS:.status.allocatable.nvidia\.com/gpu,RACK:.metadata.labels.topology\.gpu-scheduler\.io/rack,MODEL:.metadata.labels.node\.gpu-scheduler\.io/gpu-model'
@@ -46,14 +61,18 @@ wasm:
 	GOOS=js GOARCH=wasm go build -ldflags "-s -w" -o web/public/gpusim.wasm ./cmd/wasm
 	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" web/public/
 
+# Install the dashboard's JavaScript dependencies (once).
 web-deps:
 	cd web && npm ci
 
+# Build the simulator and serve the dashboard locally with live reload.
 web-dev: wasm
 	cd web && npm run dev
 
+# Build the dashboard for publishing (output in web/dist).
 web-build: wasm
 	cd web && npm run build
 
+# Remove built binaries.
 clean:
 	rm -rf bin

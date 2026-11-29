@@ -1,5 +1,8 @@
 package core
 
+// Gang scheduling: a job's pods are placed all together or not at all. PlaceGang
+// tries the whole gang on a copy of the snapshot and only commits if every pod fits.
+
 import (
 	"cmp"
 	"fmt"

@@ -1,3 +1,4 @@
+// Entry point: mounts the dashboard into the page.
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'

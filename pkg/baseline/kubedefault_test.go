@@ -1,5 +1,8 @@
 package baseline
 
+// Tests that the baseline behaves like the real kube-scheduler: one pod at a time,
+// GPUs not scored, ties broken at random, and default preemption.
+
 import (
 	"strings"
 	"testing"
@@ -8,12 +11,16 @@ import (
 	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
 )
 
+// cluster is an empty 2-rack, 4-node, 32-GPU cluster.
 func cluster() *core.Snapshot { return core.NewSnapshot(sim.DGXCluster(2, 2)) }
 
+// pod is a single-pod job with the given GPUs, priority and creation order.
 func pod(id string, gpus int64, prio int32, seq int64) *core.Task {
 	return &core.Task{ID: id, Job: id, Priority: prio, Request: sim.PerGPU(gpus), Seq: seq}
 }
 
+// apply carries out a scheduling decision on s, the way the simulator would, so a
+// test can run several cycles in a row.
 func apply(t *testing.T, s *core.Snapshot, d core.Decision, pending []*core.Task) {
 	t.Helper()
 	byID := map[string]*core.Task{}

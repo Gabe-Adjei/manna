@@ -1,5 +1,8 @@
 package core
 
+// Tests for gpu-scheduler written as small stories: all-or-nothing placement,
+// backfill, ordering, starvation protection, holding machines and bin-packing.
+
 import (
 	"fmt"
 	"strings"
@@ -18,6 +21,7 @@ func gang(id string, n int, per int64, prio int32, created int64, seq *int64) (*
 	return j, j.Tasks
 }
 
+// allocatedGPUs counts GPUs in use across the snapshot.
 func allocatedGPUs(s *Snapshot) int64 {
 	var n int64
 	for _, ni := range s.Nodes {
@@ -112,6 +116,7 @@ func running(t *testing.T, s *Snapshot, id, node string, gpus, created int64) {
 	}
 }
 
+// protectedIn returns which of the named jobs the decision marked as protected.
 func protectedIn(d Decision, jobs ...string) []string {
 	var got []string
 	for _, j := range jobs {

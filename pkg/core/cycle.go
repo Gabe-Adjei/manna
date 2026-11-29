@@ -1,5 +1,8 @@
 package core
 
+// gpu-scheduler's scheduling cycle: order the waiting gangs, place each one whole,
+// protect a gang that keeps being overtaken, and choose machines by bin-packing.
+
 import (
 	"cmp"
 	"fmt"
@@ -44,6 +47,7 @@ const (
 	Spread
 )
 
+// picker returns the function that implements this node choice.
 func (c NodeChoice) picker() NodePicker {
 	if c == Spread {
 		return pickSpread
@@ -245,6 +249,7 @@ func avoiding(held map[string]bool, pick NodePicker) NodePicker {
 	}
 }
 
+// sortedKeys returns the keys of m in alphabetical order, for stable messages.
 func sortedKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

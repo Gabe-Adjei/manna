@@ -2,6 +2,7 @@
 // that is not raw data lives here, so the wording stays consistent.
 import type { Frame, JobView, SimEvent } from './types'
 
+// StoryCopy is the plain-language text for one story.
 export interface StoryCopy {
   title: string
   blurb: string
@@ -56,11 +57,13 @@ export const STORIES: Record<string, StoryCopy> = {
   },
 }
 
+// POLICY_LABEL is how each scheduler is named on the page.
 export const POLICY_LABEL: Record<string, string> = {
   'kube-default': 'Kubernetes default',
   'gpu-scheduler': 'Our GPU scheduler',
 }
 
+// SPEEDS are the playback speeds, in steps per second.
 export const SPEEDS = [
   { value: 1, label: 'Slow' },
   { value: 4, label: 'Normal' },
@@ -68,8 +71,10 @@ export const SPEEDS = [
   { value: 30, label: 'Very fast' },
 ]
 
+// plural writes "1 GPU" or "3 GPUs".
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
+// list writes job names as a short phrase: "a" and "b", or "a", "b", "c" and 4 more.
 function list(ids: string[]): string {
   const q = ids.map((id) => `"${id}"`)
   if (q.length <= 2) return q.join(' and ')
@@ -77,6 +82,7 @@ function list(ids: string[]): string {
   return `${q.slice(0, 3).join(', ')} and ${q.length - 3} more`
 }
 
+// perPart is how many GPUs each part of a job needs.
 export const perPart = (j: JobView) => Math.round(j.gpus / j.pods)
 
 /** "3 parts × 8 GPUs" or "1 GPU". */
@@ -89,6 +95,7 @@ export const machineName = (node: string) => `Machine ${node.replace(/^dgx-/, ''
 /** "rack-a" -> "Rack A". */
 export const rackName = (rack: string) => `Rack ${rack.replace(/^rack-/, '').toUpperCase()}`
 
+// statusText is a job's status in a few words, for the table and tooltips.
 export function statusText(j: JobView): string {
   switch (j.state) {
     case 'waiting': return `Arrives at step ${j.arrival}`
@@ -133,8 +140,10 @@ export function whyText(j: JobView): string {
   return out.join(' ')
 }
 
+// Tone colors the narrator box: blue when fine, orange for a problem, green when done.
 export type Tone = 'start' | 'good' | 'bad' | 'stuck' | 'done' | 'neutral'
 
+// Narration is what the "What is happening now" box says.
 export interface Narration {
   tone: Tone
   headline: string

@@ -1,11 +1,14 @@
 package core
 
+// Tests for the snapshot: which GPU devices a pod gets, freeing them, cloning, and fit checks.
+
 import (
 	"slices"
 	"strings"
 	"testing"
 )
 
+// testNodes is a 2-node, 16-GPU cluster. The nodes differ only in their model label.
 func testNodes() []*Node {
 	return []*Node{
 		{Name: "n1", Rack: "r1", Labels: map[string]string{"model": "h100"}, Capacity: Resources{GPU: 8, MilliCPU: 64000, MemoryMB: 512000}},
@@ -13,6 +16,7 @@ func testNodes() []*Node {
 	}
 }
 
+// task is a single-pod job asking for gpus GPUs.
 func task(id string, gpus int64) *Task {
 	return &Task{ID: id, Job: id, Request: Resources{GPU: gpus, MilliCPU: 1000, MemoryMB: 1000}}
 }

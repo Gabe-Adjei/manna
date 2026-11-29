@@ -1,6 +1,9 @@
+// The cluster picture: every GPU as a square, grouped by machine and rack.
 import type { Frame } from '../types'
 import { machineName, rackName, statusText } from '../explain'
 
+// Props for ClusterGrid. hoveredJob is shared with the other grid and the jobs
+// table, so hovering a job anywhere highlights it everywhere.
 interface Props {
   frame: Frame
   hoveredJob: string | null
@@ -27,6 +30,8 @@ export function GridLegend() {
   )
 }
 
+// ClusterGrid draws racks, machines and one square per GPU, colored by what the GPU
+// is doing: working, wasted, free, or free but scattered.
 export function ClusterGrid({ frame, hoveredJob, onHoverJob }: Props) {
   const jobs = new Map((frame.jobs ?? []).map((j) => [j.id, j]))
   const racks = new Map<string, typeof frame.nodes>()

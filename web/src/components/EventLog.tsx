@@ -1,3 +1,4 @@
+// The step-by-step log, in plain sentences, newest first.
 import { useState } from 'react'
 import type { SimEvent } from '../types'
 import { eventText } from '../explain'

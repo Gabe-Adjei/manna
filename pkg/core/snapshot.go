@@ -1,5 +1,9 @@
 package core
 
+// A Snapshot is the scheduler's picture of the cluster during one cycle: every node
+// and which pod holds which GPU. Schedulers try ideas on a Clone and keep the real
+// one untouched until they decide.
+
 import (
 	"fmt"
 	"maps"
@@ -28,6 +32,7 @@ func (n *NodeInfo) Tasks() []*Task {
 	return out
 }
 
+// clone copies a node's placements so changes to the copy do not affect the original.
 func (n *NodeInfo) clone() *NodeInfo {
 	return &NodeInfo{Node: n.Node, Used: n.Used, gpus: slices.Clone(n.gpus), tasks: maps.Clone(n.tasks)}
 }
@@ -154,6 +159,7 @@ func (s *Snapshot) Clone() *Snapshot {
 	return c
 }
 
+// compareStrings orders two strings, for sorting.
 func compareStrings(a, b string) int {
 	switch {
 	case a < b:

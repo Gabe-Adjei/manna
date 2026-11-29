@@ -80,6 +80,8 @@ func (k *KubeDefault) Schedule(snap *core.Snapshot, pending []*core.Task, _ map[
 	return d
 }
 
+// filter returns the nodes where t fits, plus a count of reasons why the others
+// did not ("Insufficient nvidia.com/gpu": 3), used for the pending message.
 func filter(s *core.Snapshot, t *core.Task) ([]*core.NodeInfo, map[string]int) {
 	var feasible []*core.NodeInfo
 	reasons := map[string]int{}
@@ -113,6 +115,8 @@ func (k *KubeDefault) pick(t *core.Task, nodes []*core.NodeInfo) *core.NodeInfo 
 	return best
 }
 
+// nonZero returns def when v is 0. kube-scheduler scores pods with no request as if
+// they asked for a small default, so they still spread out.
 func nonZero(v, def int64) int64 {
 	if v == 0 {
 		return def
@@ -145,6 +149,7 @@ func score(n *core.NodeInfo, t *core.Task) int64 {
 	return least + balanced
 }
 
+// abs is the absolute value of f.
 func abs(f float64) float64 {
 	if f < 0 {
 		return -f
@@ -152,6 +157,7 @@ func abs(f float64) float64 {
 	return f
 }
 
+// candidate is a node where t could run if the listed lower-priority pods were evicted.
 type candidate struct {
 	node    *core.NodeInfo
 	victims []*core.Task
@@ -204,6 +210,7 @@ func preempt(s *core.Snapshot, t *core.Task) (candidate, bool) {
 	return best, true
 }
 
+// maxPriority is the highest priority among ts, used to prefer evicting the least important pods.
 func maxPriority(ts []*core.Task) int64 {
 	m := int64(-1 << 32)
 	for _, t := range ts {
@@ -212,6 +219,7 @@ func maxPriority(ts []*core.Task) int64 {
 	return m
 }
 
+// sumPriority adds up the priorities of ts, the second tie-breaker when choosing victims.
 func sumPriority(ts []*core.Task) int64 {
 	var sum int64
 	for _, t := range ts {

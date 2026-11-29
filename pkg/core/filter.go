@@ -1,5 +1,8 @@
 package core
 
+// Filters decide whether a pod can run on a node at all: enough free GPUs, CPU and
+// memory, a matching node selector, and a node that accepts new work.
+
 import (
 	"fmt"
 	"slices"

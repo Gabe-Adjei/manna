@@ -1,3 +1,5 @@
+// Loads the Go simulator, compiled to WebAssembly, and wraps its JSON functions in
+// typed TypeScript classes.
 import type { Frame, PolicyInfo, ScenarioInfo, Summary } from './types'
 
 // The global object registered by cmd/wasm. Every call returns a JSON string.
@@ -10,6 +12,7 @@ interface GpuSimApi {
   dispose(id: number): void
 }
 
+// GoRuntime is Go's WebAssembly helper from wasm_exec.js, which starts the Go program.
 interface GoRuntime {
   importObject: WebAssembly.Imports
   run(instance: WebAssembly.Instance): Promise<void>
@@ -22,6 +25,7 @@ declare global {
   }
 }
 
+// parse decodes a JSON reply from Go, turning an {"error": ...} reply into an exception.
 function parse<T>(json: string): T {
   const v = JSON.parse(json)
   if (v && typeof v === 'object' && !Array.isArray(v) && 'error' in v && Object.keys(v).length === 1) {
@@ -46,6 +50,7 @@ export class Run {
   }
 }
 
+/** The simulator: lists stories and schedulers, and starts runs. */
 export class Sim {
   constructor(private api: GpuSimApi) {}
   scenarios(): ScenarioInfo[] {

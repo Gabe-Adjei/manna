@@ -1,5 +1,7 @@
 package sim_test
 
+// Tests that the mixed workload generator hits the load it is asked for.
+
 import (
 	"math"
 	"testing"

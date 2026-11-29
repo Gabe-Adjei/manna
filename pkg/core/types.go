@@ -1,5 +1,8 @@
 package core
 
+// The basic objects every scheduler works with: resources, nodes (machines),
+// tasks (pods) and jobs (groups of pods that must run together).
+
 import "fmt"
 
 // Resources is an amount of schedulable resources. GPU counts whole devices.
@@ -29,6 +32,7 @@ func (r Resources) LessEqual(o Resources) bool {
 	return r.GPU <= o.GPU && r.MilliCPU <= o.MilliCPU && r.MemoryMB <= o.MemoryMB
 }
 
+// String prints resources compactly, for logs and test failures.
 func (r Resources) String() string {
 	return fmt.Sprintf("gpu=%d cpu=%dm mem=%dMi", r.GPU, r.MilliCPU, r.MemoryMB)
 }

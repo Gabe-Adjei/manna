@@ -1,3 +1,5 @@
+// The dashboard page. It runs the Go simulator (compiled to WebAssembly) once per
+// scheduler on the same story and steps them together so they can be compared.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { loadSim, type Run, type Sim } from './engine'
 import type { Frame, HistoryPoint, ScenarioInfo, SimEvent, Summary } from './types'
@@ -9,12 +11,14 @@ import { Intro } from './components/Intro'
 import { Scoreboard } from './components/Scoreboard'
 import { isStuck, narrate, POLICY_LABEL, SPEEDS, STORIES } from './explain'
 
+// Keep only the newest log entries, so long runs do not slow the page down.
 const MAX_EVENTS = 300
 // Left to right: the baseline, then ours. Lanes for policies the build lacks are dropped.
 const LANE_POLICIES = ['kube-default', 'gpu-scheduler']
 
 // Deep links: ?scenario=stranding&t=20 opens a scenario fast-forwarded to step 20.
 const params = new URLSearchParams(window.location.search)
+// num reads a whole-number URL parameter, or returns d if it is missing or invalid.
 const num = (k: string, d: number) => Math.max(0, Math.floor(Number(params.get(k)) || d))
 
 /** One scheduler running the current story. */
@@ -26,14 +30,21 @@ interface Lane {
   events: SimEvent[]
 }
 
+// laneFinished: a lane stops stepping once its run is done or deadlocked.
 const laneFinished = (l: Lane) => l.frame.done || isStuck(l.frame)
 
+// How the two schedulers are arranged: in columns, or one above the other.
 type Layout = 'side' | 'stacked'
+// Where the page remembers this viewer's layout choice.
 const LAYOUT_KEY = 'gpusched.layout'
+// readLayout returns the layout this viewer last chose. Storage can be blocked, so it
+// falls back to side by side.
 function readLayout(): Layout {
   try { return localStorage.getItem(LAYOUT_KEY) === 'stacked' ? 'stacked' : 'side' } catch { return 'side' }
 }
 
+// advance runs one step of a simulation and returns the lane with the new frame,
+// summary, chart point and log entries added.
 function advance(run: Run, prev: Lane | null, policy: string): Lane {
   const f = run.step()
   return {
@@ -45,6 +56,8 @@ function advance(run: Run, prev: Lane | null, policy: string): Lane {
   }
 }
 
+// App is the whole page: pick a story, play it through both schedulers in lockstep,
+// and compare them in the scoreboard, grids, charts, jobs table and log.
 export default function App() {
   const [sim, setSim] = useState<Sim | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
