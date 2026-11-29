@@ -1,0 +1,8 @@
+bin/
+*.test
+coverage.out
+web/node_modules/
+web/dist/
+.DS_Store
+web/public/gpusim.wasm
+web/public/wasm_exec.js

@@ -1,0 +1,286 @@
+# GPU Scheduler — Project Plan & Design
+
+Target audience for the project: NVIDIA DGX Cloud (Kubernetes-based GPU infrastructure).
+Goal: a working, demoable, benchmarked Kubernetes GPU scheduler that shows you understand
+the real problems of running training and inference fleets on GPU clusters.
+
+Working name: `gpu-scheduler` (rename later if you like; `kubeflux`, `gangway`, etc.)
+
+---
+
+## 0. The one-paragraph pitch (what goes on the resume)
+
+> Built a Kubernetes GPU scheduler in Go that places multi-node training jobs
+> all-or-nothing (gang scheduling), keeps each job inside a single NVLink/rack
+> topology domain, bin-packs GPUs to reduce fragmentation, and enforces
+> hierarchical fair-share queues with over-quota borrowing and reclaim-by-preemption.
+> Benchmarked against a FIFO baseline in a discrete-event simulator: X% higher GPU
+> utilization, Y% fewer fragmented nodes, Z% lower median queue wait. Runs end-to-end
+> on a 4-worker kind cluster with emulated DGX node shapes (8 GPUs/node).
+
+The X/Y/Z are filled in by the simulator in Phase 5. Every claim must be reproducible
+with one `make` target.
+
+---
+
+## 1. Why these features (the DGX Cloud lens)
+
+DGX Cloud rents out clusters of DGX nodes (8× H100/B200 per node, NVLink/NVSwitch inside
+the node, InfiniBand between nodes). The scheduling problems that actually hurt there:
+
+| Problem on a GPU cluster | Feature that fixes it | Why the default kube-scheduler fails |
+|---|---|---|
+| A 32-GPU training job gets 24 GPUs, then waits forever for the last 8 while holding 24 idle | **Gang scheduling** (all-or-nothing) | kube-scheduler places pods one at a time, never thinks about the job |
+| Job pods land on 4 nodes in 3 different racks → all-reduce bottlenecked on the slow links | **Topology-aware placement** | kube-scheduler has no notion of NVLink/rack domains |
+| Many 1-GPU pods spread across all nodes → no node has 8 free GPUs for the next training job | **GPU bin-packing** (anti-fragmentation) | default scoring spreads pods (LeastAllocated) |
+| Team A hogs the cluster; Team B's quota is useless because nothing is ever free | **Fair-share queues + reclaim** | kube-scheduler has ResourceQuota (hard caps) but no notion of *deserved share* or borrowing |
+| Low-priority batch work blocks a production inference rollout | **Priority preemption (gang-aware)** | kube-scheduler preempts individual pods, which can leave a half-dead gang |
+
+These five features map 1:1 to what NVIDIA's own open-source **KAI Scheduler**
+(formerly Run:ai) does. That is deliberate: in an interview you can say "I built a
+simplified KAI" and then discuss where yours differs.
+
+---
+
+## 2. Key architectural decision: standalone scheduler, not a kube-scheduler plugin
+
+Two ways to build a custom scheduler on Kubernetes:
+
+1. **Scheduler Framework plugin** — compile your plugins into a fork of kube-scheduler.
+   Pros: production-standard. Cons: you must vendor `k8s.io/kubernetes` with ~30
+   `replace` directives pinned to the cluster version; the framework schedules
+   one pod at a time, so gang scheduling has to be bolted on via the `Permit`
+   phase with timeouts (this is how the Coscheduling plugin works, and it is awkward).
+
+2. **Standalone scheduler binary** — your own control loop with client-go informers;
+   pods opt in via `spec.schedulerName: gpu-scheduler`. This is what Volcano, YuniKorn
+   and KAI all do, precisely because they need to reason about *groups* of pods and
+   *queues*, which the per-pod framework fights against.
+
+**Decision: standalone.** We keep the framework's vocabulary (Filter → Score → Reserve →
+Bind) as internal interfaces so the code is familiar to anyone who knows kube-scheduler.
+
+Second decision: the core algorithm is **pure Go with no Kubernetes types in it**
+(`pkg/core`). The Kubernetes layer (`pkg/k8s`) adapts Pods/Nodes into core types.
+Payoff: the same core runs inside a simulator with no cluster, so we can unit-test
+scheduling decisions deterministically and benchmark thousands of jobs in seconds.
+
+---
+
+## 3. How we emulate GPUs on kind (no real GPUs needed)
+
+Kubernetes extended resources are just numbers on a node's `status.capacity`. The
+documented way to advertise one is a PATCH to the node status subresource:
+
+```
+kubectl patch node gpu-sched-worker --subresource=status --type=json \
+  -p '[{"op":"add","path":"/status/capacity/nvidia.com~1gpu","value":"8"}]'
+```
+
+The kubelet then admits pods requesting `nvidia.com/gpu: 1` and does the accounting.
+Nothing actually touches a GPU; containers run `sleep`. We also label each worker
+with a topology domain to emulate a DGX SuperPOD layout:
+
+```
+topology.gpu-scheduler.io/nvlink-domain=<node>      # 8 GPUs fully connected inside a node
+topology.gpu-scheduler.io/rack=rack-a | rack-b      # 2 nodes per rack (IB leaf switch)
+node.gpu-scheduler.io/gpu-model=H100-SXM
+```
+
+4 workers × 8 GPUs = a 32-GPU emulated cluster, 2 racks of 2 nodes.
+
+---
+
+## 4. Core scheduling model
+
+### 4.1 Objects
+
+- **Task** — one pod: GPU request, CPU/mem request, priority, queue, gang membership.
+- **Gang** (a.k.a. PodGroup) — a named set of tasks with `minMembers`; schedule all
+  `minMembers` or none. Declared by pod annotations (same approach the upstream
+  Coscheduling plugin started with — no CRD required):
+  ```
+  gpu-scheduler.io/gang-name: llama-ft-1234
+  gpu-scheduler.io/gang-min-members: "4"
+  ```
+  A pod with no gang annotation is a gang of size 1.
+- **Queue** — a team/project. Mapped from namespace via a ConfigMap. Has
+  `weight` (share of the cluster when contended) and `deservedGPUs` (guaranteed).
+- **Snapshot** — immutable view of nodes + allocated tasks for one scheduling cycle.
+
+### 4.2 The scheduling cycle (runs every N ms or on event)
+
+```
+1. Build snapshot of nodes & running tasks.
+2. Collect pending gangs; compute each queue's current usage vs deserved share.
+3. Order gangs:  (a) queues UNDER deserved share first (deficit, largest first)
+                 (b) then by pod priority (desc)
+                 (c) then FIFO by creation time
+4. For each gang in order:
+     a. For each task: Filter nodes (GPU fit, CPU/mem fit, nodeSelector, taints).
+     b. Score feasible nodes:
+          - GPUBinPack:   prefer nodes with fewest free GPUs *after* placement
+          - Topology:     prefer the domain already chosen by this gang's earlier tasks
+          - (tie) spread across racks only when a gang is bigger than a rack
+     c. Reserve the best node in the snapshot (so sibling tasks see it taken).
+     d. If ANY task has no feasible node → unreserve all → try Preemption (4.3).
+     e. If still infeasible → leave whole gang Pending, emit a Kubernetes Event
+        with the reason ("needs 32 GPUs, 24 free, largest free domain 16").
+5. Commit: issue Bind calls for every task of every fully-placed gang.
+```
+
+### 4.3 Preemption & reclaim (gang-aware)
+
+Two triggers, one mechanism:
+- **Priority preemption**: pending gang P has higher priority than running gang V.
+- **Reclaim**: P's queue is under its deserved share, V's queue is over its share
+  (V was *borrowing* idle capacity — allowed, but revocable).
+
+Algorithm: candidate victims = running gangs that are (lower priority) OR (over-quota
+borrowers) — sorted cheapest first (lowest priority, then fewest GPUs, then youngest).
+Greedily add victims to a hypothetical snapshot until P fits; then drop any victim whose
+removal turns out unnecessary. Evict whole gangs only — never a partial gang, because a
+half-evicted training job is pure waste. Graceful: evict via the Eviction API so PDBs
+are respected; P is scheduled in the *next* cycle once victims have gone.
+
+### 4.4 Fair share (the KAI / Run:ai model, simplified)
+
+```
+fairShare(q) = deserved(q) + weight(q)/Σweight × (idle capacity)
+```
+- A queue may exceed `deserved` by borrowing idle GPUs.
+- Borrowed GPUs are reclaimable when a queue under its deserved share has pending work.
+- Guaranteed GPUs (within `deserved`) are only lost to higher *priority*, never to reclaim.
+
+This is the thing most "custom scheduler" side projects skip and the one infra teams
+care about most, because it is what lets multiple teams share one expensive cluster.
+
+---
+
+## 5. Repository layout
+
+```
+gpu-scheduler/
+├── cmd/
+│   ├── gpu-scheduler/      main.go — flags, informers, leader election, metrics server
+│   ├── gpusim/             main.go — discrete-event simulator CLI
+│   └── wasm/               main.go — exports pkg/core + pkg/sim to the browser (GOOS=js GOARCH=wasm)
+├── pkg/
+│   ├── baseline/           faithful model of the default kube-scheduler (the thing we beat)
+│   ├── core/               pure scheduling logic, zero k8s imports
+│   │   ├── types.go        Task, Gang, Queue, NodeInfo, Snapshot
+│   │   ├── filter.go       resource fit, selectors, taints
+│   │   ├── score.go        GPUBinPack, Topology, Spread
+│   │   ├── gang.go         all-or-nothing placement
+│   │   ├── preempt.go      victim selection (priority + reclaim)
+│   │   ├── fairshare.go    queue share math & gang ordering
+│   │   ├── cycle.go        the scheduling cycle
+│   │   └── *_test.go       table-driven tests for each
+│   ├── k8s/                adapter: informers → core types; Bind/Evict/Events
+│   ├── metrics/            Prometheus collectors
+│   ├── sim/                workload generators, event loop, report
+│   └── api/                read-only HTTP/JSON + server-sent events for the live dashboard
+├── web/                    front end: Vite + React + TypeScript
+│   ├── src/components/     ClusterGrid, JobQueue, QueueShares, PolicyCompare, Timeline
+│   ├── src/engine/         wasm loader (demo mode) and SSE client (live mode)
+│   └── public/             built scheduler.wasm + wasm_exec.js
+├── deploy/
+│   ├── rbac.yaml  deployment.yaml  configmap-queues.yaml  servicemonitor.yaml
+├── hack/
+│   ├── kind-up.sh          create cluster + fake GPUs + topology labels
+│   ├── fake-gpus.sh        the status PATCH loop
+│   └── demo-*.sh           scripted demos (gang, topology, reclaim, preemption)
+├── examples/               training-job-32gpu.yaml, inference.yaml, batch-lowprio.yaml
+├── docs/                   PLAN.md (this), DESIGN.md, RESULTS.md, diagrams
+├── .github/workflows/ci.yaml   vet + test + build + kind e2e
+├── Dockerfile  Makefile  go.mod  README.md
+```
+
+---
+
+## 6. Build phases
+
+| Phase | Deliverable | Done when |
+|---|---|---|
+| 1. Scaffold ✅ | go.mod, Makefile, Dockerfile, CI skeleton, kind-up.sh with fake GPUs + labels | `make kind-up` shows 4 nodes × 8 `nvidia.com/gpu` |
+| 2. Baseline + engine | `pkg/core` types and snapshot, `pkg/baseline` model of the default kube-scheduler, `pkg/sim` step-by-step engine and scenarios | tests show the baseline stranding GPUs, fragmenting and deadlocking |
+| 3. Front end | Go→WASM bridge and `web/` dashboard showing the baseline live | the failure scenarios are visible in a browser |
+| 4. gpu-scheduler policy | gang, topology, bin-pack, fair share, preemption, added one at a time, each visible side by side | each feature has tests and a visible win in the UI |
+| 5. K8s adapter | informers, Bind, Evict, Events, leader election, metrics | `kubectl apply -f examples/training-job-32gpu.yaml` → 4 pods Running on one rack |
+| 6. Demos + validation | 4 scripted demos; same workload through the real default scheduler and the baseline model, placements compared | demos pass; baseline model matches the real scheduler |
+| 7. Results + polish | `gpusim` benchmark vs baseline in RESULTS.md, README, diagram, GitHub Pages deploy, resume bullets | someone else can clone & run in 10 min |
+
+**Why this order.** The baseline comes first because the comparison is the point: the
+project claims to beat the default kube-scheduler, so we model it faithfully before writing
+anything to beat it. The UI comes second so every scheduler feature is visible the moment it lands.
+
+**Baseline fidelity notes.** The model copies kube-scheduler's default profile: priority-then-age
+queue order, one pod per cycle, NodeResourcesFit LeastAllocated + BalancedAllocation scoring on
+CPU and memory only (GPUs are not scored by default), the 100m/200Mi non-zero request defaults,
+random tie-breaking, and DefaultPreemption victim selection. PDBs, affinities and topology spread
+are omitted because the GPU workloads here don't use them. Where the model must assume something,
+it assumes in the default scheduler's favor (for example, evicted jobs resume from a checkpoint).
+
+### The four demos (what you show in an interview)
+1. **Gang**: submit a 4×8-GPU job onto a cluster with 24 GPUs free → stays Pending with a
+   clear Event; free 8 GPUs → all 4 pods bind in the same cycle. Default scheduler would
+   have bound 3 and stranded them.
+2. **Topology**: submit a 2×8 job → both pods land in the same rack even though other
+   nodes have room.
+3. **Bin-packing**: submit twelve 1-GPU inference pods → they fill 2 nodes instead of
+   spreading across 4, leaving 16 contiguous GPUs free.
+4. **Reclaim**: team-b (deserved 16) borrows all 32 GPUs with low-prio batch; team-a
+   submits a 16-GPU job → scheduler evicts exactly enough team-b gangs, team-a runs.
+
+---
+
+## 7. Front end: making it visitable
+
+A scheduler has no UI, so a recruiter clicking a resume link sees only code. The front end
+fixes that with one dashboard that runs in two modes.
+
+### 7.1 Demo mode (the public link)
+- `pkg/core` and `pkg/sim` compile to WebAssembly. The browser runs the real scheduler
+  against an emulated 32-GPU cluster. No server, no cluster, no hosting cost.
+- Hosted on GitHub Pages, deployed by a CI workflow on every push to main.
+- Because it is the same Go code as the real scheduler, the demo cannot drift from it.
+
+### 7.2 Live mode (for interviews and screen-shares)
+- The scheduler serves a read-only API: `GET /api/snapshot` and `GET /api/events` (SSE).
+- The same UI points at `localhost` and shows the kind cluster scheduling real pods.
+- Read-only on purpose: the UI never creates or deletes pods, so exposing it is harmless.
+
+### 7.3 Screens
+1. **Cluster grid**: 2 racks × 2 nodes × 8 GPU squares, colored by job, animated as gangs land.
+2. **Job queue**: pending gangs with the scheduler's reason ("needs 32, largest free domain 16").
+3. **Team shares**: bar per queue showing deserved vs used vs borrowed GPUs.
+4. **Policy compare**: same workload under FIFO and gpu-scheduler side by side, with live
+   utilization, fragmentation and wait-time charts. This is the screen that sells the project.
+5. **Scenario buttons**: the four demos from section 6 as one-click presets, plus "submit job".
+
+### 7.4 Why not host a live cluster publicly
+An always-on cluster needs a paid VM, exposes an API server to the internet, and goes down
+when you stop paying. The WASM demo is free, permanent and shows identical behavior.
+
+## 8. Stretch goals (only if time; each is a good interview talking point)
+
+- **MIG / fractional GPU**: treat `nvidia.com/mig-1g.10gb` as a separate resource class.
+- **DRA (Dynamic Resource Allocation)**: the Kubernetes-native successor to device
+  plugins; mention in README how the design would move to ResourceClaims.
+- **Backfill**: let small short jobs run in holes while a big gang waits (needs
+  runtime estimates).
+- **PodGroup CRD** instead of annotations, with status reporting.
+- **Real GPU test**: run once on a cloud GPU VM with the NVIDIA device plugin to prove
+  nothing is emulation-specific.
+
+---
+
+## 9. Risks / things to watch
+
+- kubelet may reconcile away extended-resource capacity on restart → `fake-gpus.sh`
+  is idempotent and the demos call it first.
+- Two schedulers in one cluster: only pods with `schedulerName: gpu-scheduler` are ours.
+  Never touch default-scheduled pods, but *do* count their GPU usage in the snapshot.
+- Preemption flapping: add a per-gang "recently preempted" cooldown and only reclaim
+  when the pending gang will actually fit afterwards.
+- Keep the simulator honest: same `pkg/core` code path, no separate "fast path".
