@@ -94,37 +94,83 @@ func Scenarios() []Scenario {
 	}
 }
 
-// Mixed generates a reproducible realistic mix: mostly small inference and
-// fine-tuning jobs with occasional large multi-node training runs.
-func Mixed(seed uint64, n int) Scenario {
+// jobClass is one kind of job in the mixed workload.
+type jobClass struct {
+	share       float64 // fraction of jobs
+	pods        int
+	gpusPerPod  []int64 // chosen uniformly
+	minDuration int64   // duration is uniform in [minDuration, maxDuration]
+	maxDuration int64
+}
+
+// mix is the mixed workload: mostly small inference and fine-tuning jobs, with
+// occasional large multi-node training runs. Shares must add up to 1.
+var mix = []jobClass{
+	{share: 0.45, pods: 1, gpusPerPod: []int64{1, 2, 4}, minDuration: 10, maxDuration: 60}, // inference
+	{share: 0.30, pods: 1, gpusPerPod: []int64{8}, minDuration: 20, maxDuration: 80},       // single-node fine-tune
+	{share: 0.15, pods: 2, gpusPerPod: []int64{8}, minDuration: 30, maxDuration: 120},      // 2-node training
+	{share: 0.10, pods: 4, gpusPerPod: []int64{8}, minDuration: 40, maxDuration: 150},      // 4-node training
+}
+
+// meanJobWork is the expected GPU-ticks of one job drawn from mix.
+func meanJobWork() float64 {
+	var w float64
+	for _, c := range mix {
+		var gpus float64
+		for _, g := range c.gpusPerPod {
+			gpus += float64(g)
+		}
+		gpus /= float64(len(c.gpusPerPod))
+		w += c.share * float64(c.pods) * gpus * float64(c.minDuration+c.maxDuration) / 2
+	}
+	return w
+}
+
+// DefaultLoad is how busy the mixed workload keeps the cluster on average.
+// Real GPU clusters are planned to run at roughly 70-90% of capacity.
+const DefaultLoad = 0.85
+
+// Mixed is MixedAtLoad at DefaultLoad.
+func Mixed(seed uint64, n int) Scenario { return MixedAtLoad(seed, n, DefaultLoad) }
+
+// MixedAtLoad generates n jobs from mix, reproducibly for a given seed. Arrivals
+// are spaced so the cluster is asked for `load` of its capacity on average: at
+// 1.0 the work arriving exactly matches what the GPUs can do, and above 1.0 the
+// queue grows without bound until arrivals stop.
+func MixedAtLoad(seed uint64, n int, load float64) Scenario {
+	nodes := DGXCluster(2, 2)
+	var capacity float64
+	for _, nd := range nodes {
+		capacity += float64(nd.Capacity.GPU)
+	}
+	meanGap := meanJobWork() / (load * capacity)
+
 	rng := rand.New(rand.NewPCG(seed, 0x6d697865))
 	var jobs []JobSpec
 	var t float64
-	between := func(lo, hi int64) int64 { return lo + rng.Int64N(hi-lo+1) }
 	for i := range n {
-		t += -math.Log(1-rng.Float64()) * 3 // Poisson arrivals, mean gap 3 ticks
-		queue := []string{"team-a", "team-b"}[rng.IntN(2)]
-		var js JobSpec
-		switch p := rng.Float64(); {
-		case p < 0.45:
-			js = job("", queue, 0, 1, []int64{1, 2, 4}[rng.IntN(3)], between(10, 60))
-		case p < 0.75:
-			js = job("", queue, 0, 1, 8, between(20, 80))
-		case p < 0.90:
-			js = job("", queue, 0, 2, 8, between(30, 120))
-		default:
-			js = job("", queue, 0, 4, 8, between(40, 150))
-		}
-		js.ID = fmt.Sprintf("job-%03d", i+1)
-		js.Arrival = int64(t)
+		t += -math.Log(1-rng.Float64()) * meanGap // Poisson arrivals
+		c := pickClass(rng.Float64())
+		js := job(fmt.Sprintf("job-%03d", i+1), []string{"team-a", "team-b"}[rng.IntN(2)], int64(t), c.pods,
+			c.gpusPerPod[rng.IntN(len(c.gpusPerPod))], c.minDuration+rng.Int64N(c.maxDuration-c.minDuration+1))
 		jobs = append(jobs, js)
 	}
 	return Scenario{
 		Name:  "mixed",
 		Title: "Realistic mixed workload",
-		Description: fmt.Sprintf("%d jobs from two teams: inference, single-node fine-tunes and "+
-			"multi-node training, with random arrivals (seed %d).", n, seed),
-		Nodes: DGXCluster(2, 2),
+		Description: fmt.Sprintf("%d jobs from two teams: inference, single-node fine-tunes and multi-node "+
+			"training, arriving at random so the cluster is %.0f%% loaded on average (seed %d).", n, 100*load, seed),
+		Nodes: nodes,
 		Jobs:  jobs,
 	}
+}
+
+func pickClass(p float64) jobClass {
+	for _, c := range mix {
+		if p < c.share {
+			return c
+		}
+		p -= c.share
+	}
+	return mix[len(mix)-1]
 }

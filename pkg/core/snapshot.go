@@ -41,6 +41,9 @@ type Placement struct {
 // Snapshot is the cluster state a scheduler reasons about in one cycle.
 // It is not safe for concurrent use; schedulers Clone it to try hypotheticals.
 type Snapshot struct {
+	// Now is the current time, in the same units as Task.Created and Job.Created.
+	// Schedulers use it to tell how long a job has been waiting.
+	Now        int64
 	Nodes      []*NodeInfo
 	byName     map[string]*NodeInfo
 	placements map[string]Placement
@@ -135,6 +138,7 @@ func (s *Snapshot) Remove(taskID string) error {
 // Clone returns an independent copy. Tasks and Nodes are shared because they are immutable.
 func (s *Snapshot) Clone() *Snapshot {
 	c := &Snapshot{
+		Now:        s.Now,
 		Nodes:      make([]*NodeInfo, len(s.Nodes)),
 		byName:     make(map[string]*NodeInfo, len(s.Nodes)),
 		placements: make(map[string]Placement, len(s.placements)),

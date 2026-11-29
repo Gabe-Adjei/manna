@@ -176,6 +176,7 @@ func (e *Engine) Step() Frame {
 			jobs[j.spec.ID] = j.job
 		}
 	}
+	e.snap.Now = e.now
 	d := e.policy.Schedule(e.snap, pending, jobs)
 
 	// 3. Evictions, then bindings.

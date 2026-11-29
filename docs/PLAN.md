@@ -155,6 +155,65 @@ fairShare(q) = deserved(q) + weight(q)/Σweight × (idle capacity)
 This is the thing most "custom scheduler" side projects skip and the one infra teams
 care about most, because it is what lets multiple teams share one expensive cluster.
 
+### 4.5 Starvation protection for big gangs (built, Phase 4)
+
+**Problem.** Gang scheduling lets small gangs backfill into gaps a big gang cannot use
+yet. That is what keeps utilization high, but it starves the biggest gangs: a 32-GPU gang
+needs the whole cluster free at once, and small jobs keep taking each GPU as it frees.
+At realistic load, 32-GPU jobs waited 20-40% longer than under the default scheduler,
+whose half-placed pods accidentally act as a reservation.
+
+**Mechanism.** A gang that does not fit becomes *protected* once it has been overtaken
+(see the trigger below). Only one gang is protected at a time. The scheduler holds machines
+for it, emptiest first, until their capacity covers every pod: no new gang starts there,
+running work finishes normally, and freed GPUs collect until the gang fits. Gangs that
+could never fit get no hold. No run-time estimates are used, because real jobs rarely
+declare them.
+
+**Trigger (chosen by benchmark, not by guess).** Both candidates are relative to the
+gang's own size, so neither needs an operator to tune a wait limit:
+
+| Trigger | Rule | State |
+|---|---|---|
+| Snapshot (`TriggerNewerRunning`) | jobs that arrived later hold ≥ half its GPUs *right now* | none: recomputed from pod creation times |
+| **Tally (`TriggerSkippedTally`, default)** | newer gangs have *started* on ≥ its full size of GPUs while it waited | a counter per waiting gang |
+
+Rejected first: a fixed wait limit (needs tuning per load, and at 50 ticks dropped
+utilization from 98% to 83%), and the snapshot rule at full size (almost never fired).
+
+Benchmark: 8 days × 300 jobs per load, `MixedAtLoad`, 4×8-GPU cluster.
+
+| Load | Scheduler | Avg wait | Small-job avg | 32-GPU avg | 32-GPU worst |
+|---|---|---|---|---|---|
+| 85% | default kube-scheduler | 315 | 276 | 444 | 2193 |
+| 85% | ours, no protection | 166 | 104 | 588 | 2371 |
+| 85% | ours, snapshot trigger | 253 | 220 | 428 | 1733 |
+| 85% | **ours, tally trigger** | 241 | 209 | **390** | **1655** |
+| 95% | default kube-scheduler | 457 | 437 | 690 | 2742 |
+| 95% | ours, snapshot trigger | 418 | 371 | 651 | 2274 |
+| 95% | **ours, tally trigger** | 387 | 347 | **555** | **2157** |
+
+The tally wins at 85% and 95% because it catches a slow trickle of short jobs that
+start and finish before they ever pile up, which a snapshot never sees. At 70% the two
+are about even. Protection costs small jobs some wait versus no protection; both are
+still well ahead of the default.
+
+**The catch: the tally is state, and must survive restarts (Phase 5).** Finished jobs
+vanish from the cluster, so the tally cannot be recomputed from a snapshot; it lives in
+the scheduler's memory. A restart (deploy, crash, node replacement, leader failover)
+would reset every tally to zero, and a big gang close to protection would start over.
+Frequent restarts could starve big gangs again. Fix, in the K8s adapter:
+
+- Persist each waiting gang's tally on the gang itself as an annotation,
+  `gpu-scheduler.io/skipped-gpus: "14"` (on the PodGroup, or on the first pod).
+- On startup and leader takeover, load tallies from those annotations before the
+  first scheduling cycle.
+- Write only on meaningful changes (e.g. every 8 GPUs, and when crossing the trigger)
+  to keep API writes cheap. Clear it when the gang starts.
+- Test: restart the scheduler mid-run and check protection still fires on time.
+- Fallback: if persistence is unavailable, run with `TriggerNewerRunning`, which needs
+  no state.
+
 ---
 
 ## 5. Repository layout
@@ -206,7 +265,7 @@ gpu-scheduler/
 | 2. Baseline + engine | `pkg/core` types and snapshot, `pkg/baseline` model of the default kube-scheduler, `pkg/sim` step-by-step engine and scenarios | tests show the baseline stranding GPUs, fragmenting and deadlocking |
 | 3. Front end | Go→WASM bridge and `web/` dashboard showing the baseline live | the failure scenarios are visible in a browser |
 | 4. gpu-scheduler policy | gang, topology, bin-pack, fair share, preemption, added one at a time, each visible side by side | each feature has tests and a visible win in the UI |
-| 5. K8s adapter | informers, Bind, Evict, Events, leader election, metrics | `kubectl apply -f examples/training-job-32gpu.yaml` → 4 pods Running on one rack |
+| 5. K8s adapter | informers, Bind, Evict, Events, leader election, metrics, persist the starvation tally as a gang annotation (4.5) | `kubectl apply -f examples/training-job-32gpu.yaml` → 4 pods Running on one rack |
 | 6. Demos + validation | 4 scripted demos; same workload through the real default scheduler and the baseline model, placements compared | demos pass; baseline model matches the real scheduler |
 | 7. Results + polish | `gpusim` benchmark vs baseline in RESULTS.md, README, diagram, GitHub Pages deploy, resume bullets | someone else can clone & run in 10 min |
 
@@ -284,3 +343,7 @@ when you stop paying. The WASM demo is free, permanent and shows identical behav
 - Preemption flapping: add a per-gang "recently preempted" cooldown and only reclaim
   when the pending gang will actually fit afterwards.
 - Keep the simulator honest: same `pkg/core` code path, no separate "fast path".
+- Scheduler state must survive restarts: the starvation tally (4.5) is in memory until
+  Phase 5 persists it on the gang. Anything else stateful added later needs the same.
+- Benchmark at realistic load (70-95%). The first mixed workload was ~670% of capacity,
+  where every queue grows forever and wait comparisons mean little.
