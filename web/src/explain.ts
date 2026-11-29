@@ -5,7 +5,10 @@ import type { Frame, JobView, SimEvent } from './types'
 export interface StoryCopy {
   title: string
   blurb: string
+  /** What to look for under the default scheduler. */
   watch: string
+  /** What to look for under our scheduler. */
+  watchOurs: string
 }
 
 /** Friendly copy per scenario, keyed by the scenario name from pkg/sim. */
@@ -16,6 +19,9 @@ export const STORIES: Record<string, StoryCopy> = {
     watch:
       'Press Play. Within a few steps every GPU turns orange: both jobs have reserved GPUs, ' +
       'but neither has all the parts it needs. Nothing ever moves again.',
+    watchOurs:
+      'No orange at all. Our scheduler sees that both jobs cannot fit at once, so it runs ' +
+      '"train-a" whole, then "train-b" when it finishes. Both are done by step 40.',
   },
   stranding: {
     title: 'A half-placed job wastes GPUs',
@@ -23,6 +29,9 @@ export const STORIES: Record<string, StoryCopy> = {
     watch:
       'Watch the orange squares from step 1 until about step 30. Those 24 GPUs do nothing, ' +
       'while the small "sweep" job waits even though it would have fit.',
+    watchOurs:
+      '"pretrain" does not fit yet, so it takes no GPUs at all. The small "sweep" job uses the ' +
+      'free space right away instead of waiting, and "pretrain" starts once there is room for all of it.',
   },
   fragmentation: {
     title: 'Small jobs scatter, big job cannot fit',
@@ -30,6 +39,9 @@ export const STORIES: Record<string, StoryCopy> = {
     watch:
       'At step 5 the "train" job arrives. Plenty of squares are free, but they are scattered ' +
       'and no machine has 8 free. It waits until the tiny jobs finish around step 60.',
+    watchOurs:
+      'This one looks the same as the default, on purpose. Our scheduler so far only fixes ' +
+      'half-placed jobs. Packing small jobs tightly onto fewer machines is the next feature.',
   },
   mixed: {
     title: 'A realistic busy day',
@@ -37,6 +49,9 @@ export const STORIES: Record<string, StoryCopy> = {
     watch:
       'Turn the speed up and watch the chart. Every orange bump is GPUs wasted by jobs ' +
       'that only got some of their parts placed.',
+    watchOurs:
+      'Turn the speed up. The chart stays almost solid blue: no GPU is ever held by a ' +
+      'job that cannot run. Switch schedulers and compare the "Jobs finished" and wait numbers.',
   },
 }
 
@@ -92,6 +107,15 @@ export function whyText(j: JobView): string {
   }
   if (j.state !== 'pending' || !j.reason) return ''
   const r = j.reason
+  if (r.startsWith('gang:')) {
+    const fit = r.match(/only (\d+) fit now/)
+    if (j.pods > 1) {
+      return `Waits until all ${j.pods} parts fit at the same time` +
+        (fit ? ` (only ${fit[1]} would fit now)` : '') +
+        '. It holds no GPUs while it waits, so nothing is wasted.'
+    }
+    return `Needs ${plural(j.gpus, 'GPU')} on one machine. Waiting for room.`
+  }
   const out: string[] = []
   if (r.includes('nvidia.com/gpu')) {
     out.push(j.pods > 1 || perPart(j) > 1
@@ -196,6 +220,9 @@ export function narrate(frame: Frame): Narration {
     details.push(`${list(pending.map((j) => j.id))} ${pending.length === 1 ? 'is' : 'are'} waiting for GPUs to free up.`)
   }
 
+  if (frame.policy === 'gpu-scheduler' && pending.some((j) => j.pods > 1) && m.strandedGPUs === 0) {
+    details.push('Waiting jobs hold no GPUs until all of their parts can start together, so nothing is wasted.')
+  }
   if (tone === 'bad' && running.length) {
     details.push(`Meanwhile ${plural(running.length, 'job is', 'jobs are')} running on ${m.activeGPUs} GPUs.`)
   }

@@ -24,13 +24,15 @@ type policyInfo struct {
 
 var policies = []policyInfo{
 	{Name: "kube-default", Title: "Default kube-scheduler", Available: true},
-	{Name: "gpu-scheduler", Title: "gpu-scheduler (coming in Phase 4)", Available: false},
+	{Name: "gpu-scheduler", Title: "gpu-scheduler", Available: true},
 }
 
 func newPolicy(name string, seed uint64) (core.Policy, error) {
 	switch name {
 	case "kube-default":
 		return baseline.NewKubeDefault(seed), nil
+	case "gpu-scheduler":
+		return core.NewScheduler(), nil
 	}
 	return nil, fmt.Errorf("policy %q is not available yet", name)
 }

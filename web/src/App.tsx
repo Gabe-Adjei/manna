@@ -118,8 +118,8 @@ export default function App() {
         <h1>GPU Scheduler Lab</h1>
         <p className="lede">
           When many AI jobs share a cluster of GPUs, something has to decide which job gets which
-          GPU. That is the scheduler. Watch how Kubernetes' default scheduler wastes GPUs, live in
-          your browser.
+          GPU. That is the scheduler. Watch how Kubernetes' default scheduler wastes GPUs, then
+          switch to our scheduler and see the difference, live in your browser.
         </p>
       </header>
 
@@ -204,7 +204,7 @@ export default function App() {
           </div>
         )}
         {(story || current) && (
-          <p className="watch"><b>What to watch for:</b> {story?.watch ?? current?.description}</p>
+          <p className="watch"><b>What to watch for:</b> {(policy === 'gpu-scheduler' ? story?.watchOurs : story?.watch) ?? current?.description}</p>
         )}
       </section>
 
