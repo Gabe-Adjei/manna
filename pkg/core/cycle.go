@@ -12,9 +12,9 @@ import (
 //   - Gang scheduling (done): a job's pods are placed all together or not at all,
 //     so no GPU is ever held by a job that cannot run. A gang that does not fit
 //     does not block smaller gangs behind it from fitting into the gaps (backfill).
-//   - Node choice: for now it spreads like the default scheduler (most free GPUs
-//     first), so gang scheduling can be compared on its own. GPU bin-packing
-//     replaces this next.
+//   - GPU bin-packing (done): each pod goes on the machine with the fewest free
+//     GPUs that still fits it. Small jobs share partly used machines, which keeps
+//     whole machines free for the 8-GPU pods of big jobs (see NodeChoice).
 //   - Starvation protection (done): backfill can starve big gangs, because small
 //     ones keep taking the gaps before a big one ever fits. A gang that does not
 //     fit becomes protected, one at a time, once it has been overtaken by newer
@@ -25,10 +25,30 @@ import (
 //     fits. No run-time estimates are needed, which real clusters rarely have.
 //   - Not yet: topology, fair share, gang-aware preemption.
 type Scheduler struct {
-	Trigger Trigger
+	Trigger    Trigger
+	NodeChoice NodeChoice
 	// skipped is, per waiting job, the GPUs of newer gangs that started while it
 	// waited. Only TriggerSkippedTally uses it.
 	skipped map[string]int64
+}
+
+// NodeChoice decides which machine a pod goes on, among those where it fits.
+type NodeChoice int
+
+const (
+	// Pack (the default) picks the machine with the fewest free GPUs left after
+	// placing the pod: fill partly used machines first, keep empty ones empty.
+	Pack NodeChoice = iota
+	// Spread picks the machine with the most free GPUs, like the default
+	// kube-scheduler's LeastAllocated scoring. Kept to measure what packing adds.
+	Spread
+)
+
+func (c NodeChoice) picker() NodePicker {
+	if c == Spread {
+		return pickSpread
+	}
+	return pickPack
 }
 
 // Trigger decides when a waiting gang has been overtaken enough to be protected.
@@ -65,9 +85,9 @@ func (sc *Scheduler) Schedule(snap *Snapshot, pending []*Task, jobs map[string]*
 	var held map[string]bool // machines no gang after the protected one may use
 	var started, waiting []*Gang
 	for _, g := range gangs {
-		pick := pickSpread
+		pick := sc.NodeChoice.picker()
 		if held != nil {
-			pick = avoiding(held, pickSpread)
+			pick = avoiding(held, pick)
 		}
 		bindings, fitted, ok := PlaceGang(s, g, pick)
 		if ok {
@@ -140,6 +160,19 @@ func (sc *Scheduler) forgetStarted(gangs []*Gang) {
 			delete(sc.skipped, id)
 		}
 	}
+}
+
+// pickPack chooses the feasible node with the fewest free GPUs, first in node order
+// on ties. GPUs are the scarce resource, so they decide; CPU and memory only have
+// to fit.
+func pickPack(s *Snapshot, t *Task) *NodeInfo {
+	var best *NodeInfo
+	for _, n := range s.Nodes {
+		if ok, _ := CheckFit(n, t); ok && (best == nil || n.Free().GPU < best.Free().GPU) {
+			best = n
+		}
+	}
+	return best
 }
 
 // pickSpread chooses the feasible node with the most free GPUs, first in node order

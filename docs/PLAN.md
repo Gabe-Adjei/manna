@@ -214,6 +214,24 @@ Frequent restarts could starve big gangs again. Fix, in the K8s adapter:
 - Fallback: if persistence is unavailable, run with `TriggerNewerRunning`, which needs
   no state.
 
+### 4.6 GPU bin-packing (built, Phase 4)
+
+Each pod goes on the machine with the **fewest** free GPUs that still fits it
+(`NodeChoice: Pack`, the default), instead of the most (`Spread`, the default
+kube-scheduler's LeastAllocated behavior). Small jobs share partly used machines, which
+keeps whole machines free for the 8-GPU pods of big jobs.
+
+- Fragmentation scenario: spreading leaves 5 free GPUs on every machine and the 2×8
+  training job waits ~55 ticks; packing fills 1½ machines with the twelve 1-GPU pods,
+  leaves two machines whole, and training starts the tick it arrives.
+- Mixed workload (same benchmark as 4.5): better than spreading on every metric at every
+  load, but modestly, 2-7%. 85% load: avg wait 241 → 234, 32-GPU worst wait 1655 → 1554.
+  The gain is small because every training and fine-tune pod already fills a whole
+  machine, so packing only moves the small inference pods, and starvation protection
+  already empties machines for big gangs.
+- Honest claim: eliminates fragmentation in the scatter scenario; modest improvement on
+  mixed workloads at no cost.
+
 ---
 
 ## 5. Repository layout

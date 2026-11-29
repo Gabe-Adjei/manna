@@ -65,15 +65,50 @@ func TestGangLetsSmallJobRunInsteadOfStranding(t *testing.T) {
 	}
 }
 
-// Gang scheduling alone does not fix fragmentation: node choice still spreads.
-// This pins the honest before-state that GPU bin-packing must improve.
-func TestGangAloneStillFragments(t *testing.T) {
+// Packing puts the twelve 1-GPU inference pods on as few machines as possible,
+// so two machines stay whole and the 2x8 training job starts the moment it
+// arrives at tick 5 instead of waiting for inference to end.
+func TestPackingFixesFragmentation(t *testing.T) {
 	e := gangEngine(t, scenario(t, "fragmentation"))
 	var f sim.Frame
 	for range 6 {
 		f = e.Step()
 	}
+	for _, j := range f.Jobs {
+		if j.ID == "train" && j.State != sim.JobRunning {
+			t.Errorf("tick 5: train is %s, want running on two whole machines", j.State)
+		}
+	}
+	var whole int
+	for _, n := range f.Nodes {
+		inference := 0
+		for _, g := range n.GPUs {
+			if g != "" && g != "train" {
+				inference++
+			}
+		}
+		if inference == 0 {
+			whole++
+		}
+	}
+	if whole != 2 {
+		t.Errorf("tick 5: %d machines free of inference, want 2 (inference packed onto the other two)", whole)
+	}
+}
+
+// With node choice set back to Spread, gang scheduling alone still fragments:
+// the inference pods land 3 per machine and no machine has 8 free.
+func TestSpreadStillFragments(t *testing.T) {
+	s := scenario(t, "fragmentation")
+	e, err := sim.New(s.Nodes, s.Jobs, &core.Scheduler{NodeChoice: core.Spread})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f sim.Frame
+	for range 6 {
+		f = e.Step()
+	}
 	if f.Metrics.FragmentedGPUs != 20 {
-		t.Errorf("tick 5: %+v; want 20 fragmented free GPUs (bin-packing not yet in)", f.Metrics)
+		t.Errorf("tick 5: %+v; want 20 fragmented free GPUs", f.Metrics)
 	}
 }

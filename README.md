@@ -3,7 +3,7 @@
 A Kubernetes scheduler for GPU workloads: gang scheduling, NVLink/rack topology
 awareness, GPU bin-packing, and hierarchical fair-share queues with reclaim.
 
-Status: Phase 3 (dashboard over the default-scheduler baseline). See [docs/PLAN.md](docs/PLAN.md) for the design.
+Status: Phase 4 in progress. Gang scheduling, starvation protection and GPU bin-packing are built and compared side by side with the default scheduler in the dashboard. See [docs/PLAN.md](docs/PLAN.md) for the design.
 
 ## Quick start
 

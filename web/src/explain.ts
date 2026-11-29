@@ -40,8 +40,9 @@ export const STORIES: Record<string, StoryCopy> = {
       'At step 5 the "train" job arrives. Plenty of squares are free, but they are scattered ' +
       'and no machine has 8 free. It waits until the tiny jobs finish around step 60.',
     watchOurs:
-      'This one looks the same as the default, on purpose. Our scheduler so far only fixes ' +
-      'half-placed jobs. Packing small jobs tightly onto fewer machines is the next feature.',
+      'Our scheduler packs the tiny jobs onto as few machines as it can, filling one machine ' +
+      'before starting the next. Two machines stay completely empty, so "train" starts the ' +
+      'moment it arrives at step 5.',
   },
   mixed: {
     title: 'A realistic busy day',

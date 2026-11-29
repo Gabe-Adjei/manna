@@ -203,7 +203,7 @@ func TestProtectedGangHoldsMachines(t *testing.T) {
 
 // Story: as above, but n2's job is older than big and n1's newer job is small, so
 // big has not been overtaken by enough (6 of the 8 it takes). Nothing is held and
-// small backfills onto the emptiest machine.
+// small backfills, packed onto the partly used n3 so that n4 stays whole.
 func TestGangNotOvertakenDoesNotHold(t *testing.T) {
 	var seq int64
 	big, bigT := gang("big", 2, 8, 0, 0, &seq)
@@ -214,8 +214,8 @@ func TestGangNotOvertakenDoesNotHold(t *testing.T) {
 	running(t, snap, "old3", "n3", 2, -5)
 
 	d := halfSizeRule().Schedule(snap, append(bigT, smallT...), map[string]*Job{"big": big, "small": small})
-	if len(d.Bindings) != 1 || d.Bindings[0] != (Binding{TaskID: "small-0", Node: "n4"}) {
-		t.Errorf("bindings = %v; want small to backfill onto n4", d.Bindings)
+	if len(d.Bindings) != 1 || d.Bindings[0] != (Binding{TaskID: "small-0", Node: "n3"}) {
+		t.Errorf("bindings = %v; want small to backfill onto n3", d.Bindings)
 	}
 }
 
