@@ -1,5 +1,9 @@
 package sim_test
 
+// Tests for the simulator using the default-scheduler baseline: it deadlocks,
+// strands GPUs and fragments as expected, runs deterministically, reports
+// consistent metrics, and flags deadlocked runs.
+
 import (
 	"testing"
 
@@ -7,6 +11,7 @@ import (
 	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
 )
 
+// scenario returns the built-in scenario with the given name, failing the test if missing.
 func scenario(t *testing.T, name string) sim.Scenario {
 	t.Helper()
 	for _, s := range sim.Scenarios() {
@@ -18,6 +23,7 @@ func scenario(t *testing.T, name string) sim.Scenario {
 	return sim.Scenario{}
 }
 
+// engine builds a simulator for s driven by the default-scheduler baseline.
 func engine(t *testing.T, s sim.Scenario) *sim.Engine {
 	t.Helper()
 	e, err := sim.New(s.Nodes, s.Jobs, baseline.NewKubeDefault(1))
@@ -131,5 +137,32 @@ func TestNewRejectsBadSpecs(t *testing.T) {
 	bad.Pods = 0
 	if _, err := sim.New(nodes, []sim.JobSpec{bad}, baseline.NewKubeDefault(1)); err == nil {
 		t.Error("zero pods accepted")
+	}
+}
+
+// A deadlocked run must say so and stop, not spin until maxTicks, and its jobs
+// must show as never started rather than vanish from the results.
+func TestRunReportsDeadlock(t *testing.T) {
+	e := engine(t, scenario(t, "deadlock"))
+	s := e.Run(100000)
+	if !s.Stuck || s.Ticks > 5 || s.NeverRan != 2 {
+		t.Errorf("summary = %+v; want stuck within a few ticks with both jobs never run", s)
+	}
+	for _, r := range e.JobResults() {
+		if r.Wait != -1 || r.StartRacks != 0 {
+			t.Errorf("%s: %+v; want never started", r.ID, r)
+		}
+	}
+}
+
+func TestFinishedRunIsNotStuck(t *testing.T) {
+	e := engine(t, scenario(t, "stranding"))
+	if s := e.Run(1000); s.Stuck || s.Finished != 3 {
+		t.Errorf("summary = %+v", s)
+	}
+	for _, r := range e.JobResults() {
+		if r.Wait < 0 || r.StartRacks < 1 {
+			t.Errorf("%s: %+v; want a wait and the racks it started on", r.ID, r)
+		}
 	}
 }

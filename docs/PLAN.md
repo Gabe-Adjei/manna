@@ -181,17 +181,27 @@ gang's own size, so neither needs an operator to tune a wait limit:
 Rejected first: a fixed wait limit (needs tuning per load, and at 50 ticks dropped
 utilization from 98% to 83%), and the snapshot rule at full size (almost never fired).
 
-Benchmark: 8 days × 300 jobs per load, `MixedAtLoad`, 4×8-GPU cluster.
+Benchmark, reproducible with
+`go run ./cmd/gpusim -bench -days 16 -policies kube-default,gpu-scheduler-snapshot,gpu-scheduler`
+(16 days × 300 jobs per load, 4×8-GPU cluster, both triggers with bin-packing on):
 
-| Load | Scheduler | Avg wait | Small-job avg | 32-GPU avg | 32-GPU worst |
-|---|---|---|---|---|---|
-| 85% | default kube-scheduler | 315 | 276 | 444 | 2193 |
-| 85% | ours, no protection | 166 | 104 | 588 | 2371 |
-| 85% | ours, snapshot trigger | 253 | 220 | 428 | 1733 |
-| 85% | **ours, tally trigger** | 241 | 209 | **390** | **1655** |
-| 95% | default kube-scheduler | 457 | 437 | 690 | 2742 |
-| 95% | ours, snapshot trigger | 418 | 371 | 651 | 2274 |
-| 95% | **ours, tally trigger** | 387 | 347 | **555** | **2157** |
+| Load | Scheduler | Never ran | Stuck days | Avg wait | Small-job avg | 32-GPU avg | 32-GPU worst |
+|---|---|---|---|---|---|---|---|
+| 85% | default kube-scheduler | 0 | 0/16 | 291 | 253 | 419 | 2193 |
+| 85% | ours, snapshot trigger | 0 | 0/16 | 220 | 188 | 398 | 1762 |
+| 85% | **ours, tally trigger** | 0 | 0/16 | **201** | **171** | **348** | **1554** |
+| 95% | default kube-scheduler | **267 of 4800** | **2/16** | 462* | 402* | 652* | 2742* |
+| 95% | ours, snapshot trigger | 0 | 0/16 | 372 | 327 | 600 | 2307 |
+| 95% | **ours, tally trigger** | 0 | 0/16 | **338** | **300** | **508** | **2097** |
+
+\* The default scheduler deadlocked on 2 of 16 days at 95% load (two gangs each holding
+part of the cluster, as in the deadlock scenario), and 267 jobs never ran. Wait times
+cover only jobs that started, so its 95% waits look better than reality.
+
+**Correction.** Earlier versions of this table came from one-off scripts that averaged
+only started jobs and did not report jobs that never ran, which hid that deadlock and
+flattered the default scheduler at 95%. `gpusim -bench` now reports "never ran" and
+"stuck days" next to every wait, and the engine stops and flags a deadlocked run.
 
 The tally wins at 85% and 95% because it catches a slow trickle of short jobs that
 start and finish before they ever pile up, which a snapshot never sees. At 70% the two
@@ -224,8 +234,9 @@ keeps whole machines free for the 8-GPU pods of big jobs.
 - Fragmentation scenario: spreading leaves 5 free GPUs on every machine and the 2×8
   training job waits ~55 ticks; packing fills 1½ machines with the twelve 1-GPU pods,
   leaves two machines whole, and training starts the tick it arrives.
-- Mixed workload (same benchmark as 4.5): better than spreading on every metric at every
-  load, but modestly, 2-7%. 85% load: avg wait 241 → 234, 32-GPU worst wait 1655 → 1554.
+- Mixed workload (`gpusim -bench -days 16 -policies gpu-scheduler-spread,gpu-scheduler`):
+  better than spreading on every metric at every load, but modestly, 2-7%. 85% load: avg
+  wait 212 → 201, 32-GPU worst wait 1655 → 1554. 95%: avg 347 → 338, worst 2157 → 2097.
   The gain is small because every training and fine-tune pod already fills a whole
   machine, so packing only moves the small inference pods, and starvation protection
   already empties machines for big gangs.

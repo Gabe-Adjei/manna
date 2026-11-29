@@ -1,5 +1,8 @@
 package sim
 
+// What the simulator reports: a Frame after every step (cluster, jobs, metrics,
+// events) and a Summary and per-job results for a whole run.
+
 import (
 	"cmp"
 	"slices"
@@ -24,15 +27,18 @@ type NodeView struct {
 
 // JobView is one job as the UI lists it.
 type JobView struct {
-	ID        string   `json:"id"`
-	Queue     string   `json:"queue"`
-	Priority  int32    `json:"priority"`
-	State     JobState `json:"state"`
-	Pods      int      `json:"pods"`
-	Placed    int      `json:"placed"`
-	GPUs      int64    `json:"gpus"`
-	Arrival   int64    `json:"arrival"`
-	Progress  int64    `json:"progress"`
+	ID       string   `json:"id"`
+	Queue    string   `json:"queue"`
+	Priority int32    `json:"priority"`
+	State    JobState `json:"state"`
+	Pods     int      `json:"pods"`
+	Placed   int      `json:"placed"`
+	GPUs     int64    `json:"gpus"`
+	Arrival  int64    `json:"arrival"`
+	Progress int64    `json:"progress"` // whole ticks of work done
+	// Speed is the share of full speed a running job makes, below 1 when its pods
+	// span several racks and a cross-rack penalty is set. Omitted at full speed.
+	Speed     float64  `json:"speed,omitempty"`
 	Duration  int64    `json:"duration"`
 	Evictions int      `json:"evictions"`
 	Racks     []string `json:"racks"` // racks its pods landed on
@@ -64,6 +70,8 @@ type Frame struct {
 	Events  []Event    `json:"events"`
 }
 
+// frame takes a picture of the cluster and every job at the end of a step, for the
+// dashboard and for tests.
 func (e *Engine) frame(events []Event) Frame {
 	f := Frame{Time: e.now, Policy: e.policy.Name(), Events: events}
 	m := &f.Metrics
@@ -102,13 +110,26 @@ func (e *Engine) frame(events []Event) Frame {
 		f.Jobs = append(f.Jobs, JobView{
 			ID: j.spec.ID, Queue: j.spec.Queue, Priority: j.spec.Priority, State: st,
 			Pods: j.spec.Pods, Placed: j.placed, GPUs: j.spec.GPUs(), Arrival: j.spec.Arrival,
-			Progress: j.progress, Duration: j.spec.Duration, Evictions: j.evictions,
-			Racks: e.racksOf(j), Reason: j.reason,
+			Progress: j.work / workUnit, Duration: j.spec.Duration, Evictions: j.evictions,
+			Racks: e.racksOf(j), Reason: j.reason, Speed: e.speedShown(j, st),
 		})
 	}
 	return f
 }
 
+// speedShown is the job speed reported to the dashboard: only for running jobs that
+// are slowed down, otherwise 0 so the field is left out.
+func (e *Engine) speedShown(j *jobRun, st JobState) float64 {
+	if st != JobRunning {
+		return 0
+	}
+	if sp := e.speed(j); sp < workUnit {
+		return float64(sp) / workUnit
+	}
+	return 0
+}
+
+// racksOf lists the racks the job's placed pods are on, sorted.
 func (e *Engine) racksOf(j *jobRun) []string {
 	if j.job == nil {
 		return nil
@@ -138,18 +159,46 @@ type Summary struct {
 	// Utilization is GPU time spent in fully placed jobs over total GPU time.
 	Utilization float64 `json:"utilization"`
 	// StrandedGPUTicks is GPU time held by partially placed jobs.
-	StrandedGPUTicks int64   `json:"strandedGPUTicks"`
-	MeanWait         float64 `json:"meanWait"`
-	P50Wait          int64   `json:"p50Wait"`
-	P95Wait          int64   `json:"p95Wait"`
+	StrandedGPUTicks int64 `json:"strandedGPUTicks"`
+	// Wait statistics cover only jobs that started. Read them next to NeverRan
+	// and Stuck: a run where jobs never start can show short waits.
+	MeanWait float64 `json:"meanWait"`
+	P50Wait  int64   `json:"p50Wait"`
+	P95Wait  int64   `json:"p95Wait"`
+	// Stuck is true if the run deadlocked: jobs were left that could never start.
+	Stuck bool `json:"stuck"`
+}
+
+// JobResult is how one job fared in a run.
+type JobResult struct {
+	ID   string `json:"id"`
+	Pods int    `json:"pods"`
+	GPUs int64  `json:"gpus"`
+	// Wait is ticks from arrival until all pods were placed, or -1 if it never started.
+	Wait int64 `json:"wait"`
+	// StartRacks is how many racks its pods spanned when it started (0 if never).
+	StartRacks int `json:"startRacks"`
+}
+
+// JobResults reports every job, in workload order.
+func (e *Engine) JobResults() []JobResult {
+	out := make([]JobResult, len(e.jobs))
+	for i, j := range e.jobs {
+		r := JobResult{ID: j.spec.ID, Pods: j.spec.Pods, GPUs: j.spec.GPUs(), Wait: -1}
+		if j.started >= 0 {
+			r.Wait, r.StartRacks = j.started-j.spec.Arrival, j.startRacks
+		}
+		out[i] = r
+	}
+	return out
 }
 
 // Summary reports on the run so far.
 func (e *Engine) Summary() Summary {
 	s := Summary{Policy: e.policy.Name(), Ticks: e.now, Jobs: len(e.jobs), Evictions: e.totals.evictions,
-		StrandedGPUTicks: e.totals.strandedTicks}
+		StrandedGPUTicks: e.totals.strandedTicks, Stuck: e.stuck}
 	if e.totals.gpuTicks > 0 {
-		s.Utilization = float64(e.totals.activeTicks) / float64(e.totals.gpuTicks)
+		s.Utilization = float64(e.totals.activeWork) / float64(e.totals.gpuTicks*workUnit)
 	}
 	var waits []int64
 	for _, j := range e.jobs {

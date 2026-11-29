@@ -8,12 +8,16 @@
 //   - Pods of jobs arriving in the same tick are created round-robin, the way
 //     several job controllers racing each other would create them.
 //   - An evicted job keeps its progress, as if it resumes from a checkpoint.
+//   - A job whose pods span several racks can run slower, because every training
+//     step waits on the slower links between racks (SetCrossRackPenalty). Off by
+//     default, so results only include it when a run asks for it.
 //     This favors the baseline, which is the side we must not be unfair to.
 package sim
 
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/gabeadjei/gpu-scheduler/pkg/core"
@@ -45,17 +49,22 @@ const (
 	JobDone    JobState = "done"
 )
 
+// jobRun is the simulator's bookkeeping for one job: its spec, its pods once it has
+// arrived, how many are placed, and how far along it is.
 type jobRun struct {
-	spec      JobSpec
-	job       *core.Job
-	placed    int
-	progress  int64
-	started   int64 // first tick it was fully placed, -1 if never
-	finished  int64 // -1 until done
-	evictions int
-	reason    string
+	spec    JobSpec
+	job     *core.Job
+	placed  int
+	work    int64 // progress in workUnits; one tick at full speed adds workUnit
+	started int64 // first tick it was fully placed, -1 if never
+	// startRacks is how many racks its pods spanned when it started.
+	startRacks int
+	finished   int64 // -1 until done
+	evictions  int
+	reason     string
 }
 
+// state works out where the job is in its life from its counters.
 func (j *jobRun) state() JobState {
 	switch {
 	case j.finished >= 0:
@@ -81,11 +90,66 @@ type Engine struct {
 	taskJob map[string]*jobRun
 	pending map[string]*core.Task
 	totals  totals
+	// crossRackPenalty is the share of speed lost per extra rack a job spans.
+	crossRackPenalty float64
+	// stuck is set when the run can never progress again (see Stuck).
+	stuck bool
 }
 
+// Stuck reports whether the run can never progress again: jobs are left, none is
+// running (so nothing will free GPUs), none is still to arrive, and the last step
+// placed, started, evicted and finished nothing. A deadlock, in other words.
+func (e *Engine) Stuck() bool { return e.stuck }
+
+// checkStuck decides, at the end of a step, whether the run is deadlocked (see Stuck).
+func (e *Engine) checkStuck(f Frame) bool {
+	if e.Done() {
+		return false
+	}
+	for _, ev := range f.Events {
+		switch ev.Kind {
+		case "bind", "evict", "start", "finish":
+			return false
+		}
+	}
+	for _, j := range e.jobs {
+		if j.finished >= 0 {
+			continue
+		}
+		if j.job == nil || j.state() == JobRunning {
+			return false
+		}
+	}
+	return true
+}
+
+// workUnit is one tick of progress at full speed. Finer units let a slowed job
+// make a fraction of a tick's progress.
+const workUnit = 1000
+
+// SetCrossRackPenalty makes jobs spanning several racks slower: speed is
+// multiplied by (1 - p) for each rack beyond the first. 0 (the default) means
+// placement never affects speed.
+func (e *Engine) SetCrossRackPenalty(p float64) error {
+	if p < 0 || p >= 1 {
+		return fmt.Errorf("cross-rack penalty %v must be in [0, 1)", p)
+	}
+	e.crossRackPenalty = p
+	return nil
+}
+
+// speed is the work a running job does this tick, in workUnits.
+func (e *Engine) speed(j *jobRun) int64 {
+	if e.crossRackPenalty == 0 {
+		return workUnit
+	}
+	return int64(math.Round(workUnit * math.Pow(1-e.crossRackPenalty, float64(len(e.racksOf(j))-1))))
+}
+
+// totals are running sums over the whole run, used by Summary.
 type totals struct {
 	gpuTicks      int64
-	activeTicks   int64
+	activeWork    int64 // GPU-ticks of useful work, in workUnits
 	strandedTicks int64
 	evictions     int
 }
@@ -223,17 +287,21 @@ func (e *Engine) Step() Frame {
 		case JobRunning:
 			if j.started < 0 {
 				j.started = e.now
+				j.startRacks = len(e.racksOf(j))
 				ev("start", j.spec.ID, "", "", fmt.Sprintf("waited %d tick(s)", e.now-j.spec.Arrival))
 			}
-			j.progress++
-			e.totals.activeTicks += j.spec.GPUs()
+			// Useful work, not busy time: a slowed job keeps GPUs busy longer for the
+			// same result, which must not count as higher utilization.
+			sp := e.speed(j)
+			j.work += sp
+			e.totals.activeWork += j.spec.GPUs() * sp
 		case JobPartial:
 			e.totals.strandedTicks += j.spec.PerPod.GPU * int64(j.placed)
 		}
 	}
 	frame := e.frame(events) // capture before finished jobs release their GPUs
 	for _, j := range e.jobs {
-		if j.state() == JobRunning && j.progress >= j.spec.Duration {
+		if j.state() == JobRunning && j.work >= j.spec.Duration*workUnit {
 			for _, t := range j.job.Tasks {
 				_ = e.snap.Remove(t.ID)
 			}
@@ -243,13 +311,15 @@ func (e *Engine) Step() Frame {
 		}
 	}
 	e.totals.gpuTicks += e.snap.TotalCapacity().GPU
+	e.stuck = e.checkStuck(frame)
 	e.now++
 	return frame
 }
 
-// Run steps until all jobs finish or maxTicks pass, and summarizes the run.
+// Run steps until all jobs finish, the run is stuck, or maxTicks pass, and
+// summarizes the run.
 func (e *Engine) Run(maxTicks int64) Summary {
-	for !e.Done() && e.now < maxTicks {
+	for !e.Done() && !e.stuck && e.now < maxTicks {
 		e.Step()
 	}
 	return e.Summary()

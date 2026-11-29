@@ -1,12 +1,20 @@
-// Command gpusim replays GPU workloads through scheduling policies and prints
-// a comparison. Today it runs the default-scheduler baseline; gpu-scheduler
-// joins it in Phase 4.
+// Command gpusim replays GPU workloads through scheduling policies and prints a
+// comparison.
+//
+//	gpusim                 every scenario once, default scheduler vs gpu-scheduler
+//	gpusim -bench          many mixed-workload days per load level, aggregated
+//
+// Bench mode is the source of the numbers in docs/PLAN.md. It never hides a job
+// that did not start: those are counted in "never ran", a deadlocked day is
+// counted in "stuck days", and wait times cover only jobs that started.
 package main
 
 import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/gabeadjei/gpu-scheduler/pkg/baseline"
@@ -14,30 +22,214 @@ import (
 	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
 )
 
+// benchSeeds are the days used for every published benchmark, so results stay comparable.
+var benchSeeds = []uint64{1, 7, 42, 3, 99, 5, 11, 23, 13, 17, 29, 31, 37, 41, 43, 47}
+
+// policies are the schedulers gpusim can run, by name.
+var policies = map[string]func(seed uint64) core.Policy{
+	"kube-default":         func(seed uint64) core.Policy { return baseline.NewKubeDefault(seed) },
+	"gpu-scheduler":        func(uint64) core.Policy { return core.NewScheduler() },
+	"gpu-scheduler-spread": func(uint64) core.Policy { return &core.Scheduler{NodeChoice: core.Spread} },
+	"gpu-scheduler-snapshot": func(uint64) core.Policy {
+		return &core.Scheduler{Trigger: core.TriggerNewerRunning}
+	},
+}
+
+// main reads the flags and runs either bench mode or one pass over every scenario.
 func main() {
-	seed := flag.Uint64("seed", 1, "random seed for the mixed workload and tie-breaking")
-	jobs := flag.Int("jobs", 60, "number of jobs in the mixed workload")
-	maxTicks := flag.Int64("max-ticks", 2000, "stop a run after this many ticks")
-	load := flag.Float64("load", sim.DefaultLoad, "average cluster load of the mixed workload (1.0 = exactly full)")
+	bench := flag.Bool("bench", false, "run many mixed-workload days per load and aggregate")
+	seed := flag.Uint64("seed", 1, "random seed for the mixed workload and tie-breaking (single-run mode)")
+	jobs := flag.Int("jobs", 0, "jobs per mixed-workload day (default 60, or 300 in bench mode)")
+	maxTicks := flag.Int64("max-ticks", 200000, "stop a run after this many ticks")
+	load := flag.Float64("load", sim.DefaultLoad, "average cluster load of the mixed workload, single-run mode (1.0 = exactly full)")
+	loads := flag.String("loads", "0.7,0.85,0.95", "comma-separated loads, bench mode")
+	days := flag.Int("days", 8, fmt.Sprintf("mixed-workload days per load, bench mode (max %d)", len(benchSeeds)))
+	penalty := flag.Float64("rack-penalty", 0, "speed lost per extra rack a job spans, in [0, 1)")
+	names := flag.String("policies", "kube-default,gpu-scheduler", "comma-separated schedulers: "+strings.Join(policyNames(), ", "))
 	flag.Parse()
 
+	pols, err := parsePolicies(*names)
+	if err != nil {
+		fail(err)
+	}
+	if *bench {
+		if *jobs == 0 {
+			*jobs = 300
+		}
+		ls, err := parseLoads(*loads)
+		if err != nil {
+			fail(err)
+		}
+		if *days < 1 || *days > len(benchSeeds) {
+			fail(fmt.Errorf("-days must be 1..%d", len(benchSeeds)))
+		}
+		runBench(pols, ls, benchSeeds[:*days], *jobs, *maxTicks, *penalty)
+		return
+	}
+	if *jobs == 0 {
+		*jobs = 60
+	}
+	runScenarios(pols, *seed, *jobs, *load, *maxTicks, *penalty)
+}
+
+// runScenarios runs each built-in scenario once per scheduler and prints one row
+// per run. The mixed scenario uses the given seed, job count and load.
+func runScenarios(pols []string, seed uint64, jobs int, load float64, maxTicks int64, penalty float64) {
 	scenarios := sim.Scenarios()
-	scenarios[len(scenarios)-1] = sim.MixedAtLoad(*seed, *jobs, *load)
+	scenarios[len(scenarios)-1] = sim.MixedAtLoad(seed, jobs, load)
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(w, "scenario\tpolicy\tticks\tfinished\tnever ran\tutilization\tstranded GPU-ticks\tmean wait\tp95 wait\t")
+	fmt.Fprintln(w, "scenario\tscheduler\tticks\tfinished\tnever ran\tstuck\tutilization\tstranded GPU-ticks\tmean wait\tp95 wait\t")
 	for _, sc := range scenarios {
-		for _, p := range []core.Policy{baseline.NewKubeDefault(*seed), core.NewScheduler()} {
-			e, err := sim.New(sc.Nodes, sc.Jobs, p)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
-			}
-			s := e.Run(*maxTicks)
-			fmt.Fprintf(w, "%s\t%s\t%d\t%d/%d\t%d\t%.1f%%\t%d\t%.1f\t%d\t\n",
-				sc.Name, s.Policy, s.Ticks, s.Finished, s.Jobs, s.NeverRan, 100*s.Utilization,
+		for _, name := range pols {
+			e := newEngine(sc, policies[name](seed), penalty)
+			s := e.Run(maxTicks)
+			fmt.Fprintf(w, "%s\t%s\t%d\t%d/%d\t%d\t%s\t%.1f%%\t%d\t%.1f\t%d\t\n",
+				sc.Name, name, s.Ticks, s.Finished, s.Jobs, s.NeverRan, yesNo(s.Stuck), 100*s.Utilization,
 				s.StrandedGPUTicks, s.MeanWait, s.P95Wait)
 		}
 	}
 	w.Flush()
+}
+
+// row aggregates one scheduler at one load over many days.
+type row struct {
+	util                   float64
+	jobs, neverRan, stuck  int
+	waitSum, waitN         int64
+	smallSum, smallN       int64
+	bigSum, bigN, bigWorst int64
+	twoPart, twoPartSplit  int
+}
+
+// runBench runs every scheduler on the same mixed-workload days at each load and
+// prints one aggregated row per scheduler and load. Every scheduler sees exactly
+// the same jobs, so differences come from scheduling alone.
+func runBench(pols []string, loads []float64, seeds []uint64, jobs int, maxTicks int64, penalty float64) {
+	fmt.Printf("%d days x %d jobs per load, cross-rack penalty %.2f\n", len(seeds), jobs, penalty)
+	fmt.Println("Waits cover jobs that started; read them next to 'never ran' and 'stuck days'.")
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(w, "load\tscheduler\tGPU use\tnever ran\tstuck days\tavg wait\tsmall avg\t32-GPU avg\t32-GPU worst\t2-part split\t")
+	for _, load := range loads {
+		for _, name := range pols {
+			var r row
+			for _, seed := range seeds {
+				e := newEngine(sim.MixedAtLoad(seed, jobs, load), policies[name](seed), penalty)
+				s := e.Run(maxTicks)
+				r.add(s, e.JobResults(), len(seeds))
+			}
+			fmt.Fprintf(w, "%.0f%%\t%s\t%.1f%%\t%d/%d\t%d/%d\t%s\t%s\t%s\t%d\t%s\t\n",
+				100*load, name, 100*r.util, r.neverRan, r.jobs, r.stuck, len(seeds),
+				avg(r.waitSum, r.waitN), avg(r.smallSum, r.smallN), avg(r.bigSum, r.bigN), r.bigWorst,
+				pct(r.twoPartSplit, r.twoPart))
+		}
+	}
+	w.Flush()
+}
+
+// add folds one day into the row. Jobs that never started are counted in neverRan
+// by the summary and left out of the wait averages, which is why the table shows
+// "never ran" and "stuck days" next to every wait.
+func (r *row) add(s sim.Summary, results []sim.JobResult, days int) {
+	r.util += s.Utilization / float64(days)
+	r.jobs += s.Jobs
+	r.neverRan += s.NeverRan
+	if s.Stuck {
+		r.stuck++
+	}
+	for _, j := range results {
+		if j.Wait < 0 {
+			continue
+		}
+		r.waitSum += j.Wait
+		r.waitN++
+		if j.GPUs <= 8 {
+			r.smallSum += j.Wait
+			r.smallN++
+		}
+		if j.GPUs == 32 {
+			r.bigSum += j.Wait
+			r.bigN++
+			r.bigWorst = max(r.bigWorst, j.Wait)
+		}
+		if j.Pods == 2 {
+			r.twoPart++
+			if j.StartRacks > 1 {
+				r.twoPartSplit++
+			}
+		}
+	}
+}
+
+// newEngine builds a simulator for one scenario and scheduler, exiting on bad input.
+func newEngine(sc sim.Scenario, p core.Policy, penalty float64) *sim.Engine {
+	e, err := sim.New(sc.Nodes, sc.Jobs, p)
+	if err != nil {
+		fail(err)
+	}
+	if err := e.SetCrossRackPenalty(penalty); err != nil {
+		fail(err)
+	}
+	return e
+}
+
+// avg returns sum/n rounded to a whole number, or "-" when there is nothing to average.
+func avg(sum, n int64) string {
+	if n == 0 {
+		return "-"
+	}
+	return strconv.FormatInt((sum+n/2)/n, 10)
+}
+
+// pct formats k out of n as a percentage, or "-" when n is zero.
+func pct(k, n int) string {
+	if n == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f%%", 100*float64(k)/float64(n))
+}
+
+// yesNo prints a bool for the table.
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+// parseLoads turns "0.7,0.85" into [0.7 0.85], rejecting anything that is not a positive number.
+func parseLoads(s string) ([]float64, error) {
+	var out []float64
+	for _, f := range strings.Split(s, ",") {
+		v, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+		if err != nil || v <= 0 {
+			return nil, fmt.Errorf("bad load %q", f)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// parsePolicies turns "kube-default,gpu-scheduler" into a list of known scheduler names.
+func parsePolicies(s string) ([]string, error) {
+	var out []string
+	for _, n := range strings.Split(s, ",") {
+		n = strings.TrimSpace(n)
+		if _, ok := policies[n]; !ok {
+			return nil, fmt.Errorf("unknown scheduler %q (have: %s)", n, strings.Join(policyNames(), ", "))
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// policyNames lists the schedulers in a fixed order for help text and errors.
+func policyNames() []string {
+	return []string{"kube-default", "gpu-scheduler", "gpu-scheduler-spread", "gpu-scheduler-snapshot"}
+}
+
+// fail prints an error and exits with status 1.
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "gpusim:", err)
+	os.Exit(1)
 }
