@@ -170,25 +170,31 @@ type Summary struct {
 	P95Wait  int64   `json:"p95Wait"`
 	// Stuck is true if the run deadlocked: jobs were left that could never start.
 	Stuck bool `json:"stuck"`
+	// LostGPUTicks is work thrown away by evictions (see SetEvictionCost).
+	LostGPUTicks int64 `json:"lostGPUTicks"`
 }
 
 // JobResult is how one job fared in a run.
 type JobResult struct {
-	ID    string `json:"id"`
-	Queue string `json:"queue"` // the team that submitted it
-	Pods  int    `json:"pods"`
-	GPUs  int64  `json:"gpus"`
+	ID       string `json:"id"`
+	Queue    string `json:"queue"` // the team that submitted it
+	Priority int32  `json:"priority"`
+	Pods     int    `json:"pods"`
+	GPUs     int64  `json:"gpus"`
 	// Wait is ticks from arrival until all pods were placed, or -1 if it never started.
 	Wait int64 `json:"wait"`
 	// StartRacks is how many racks its pods spanned when it started (0 if never).
 	StartRacks int `json:"startRacks"`
+	// Evictions is how many of its pods were evicted over the run.
+	Evictions int `json:"evictions"`
 }
 
 // JobResults reports every job, in workload order.
 func (e *Engine) JobResults() []JobResult {
 	out := make([]JobResult, len(e.jobs))
 	for i, j := range e.jobs {
-		r := JobResult{ID: j.spec.ID, Queue: j.spec.Queue, Pods: j.spec.Pods, GPUs: j.spec.GPUs(), Wait: -1}
+		r := JobResult{ID: j.spec.ID, Queue: j.spec.Queue, Priority: j.spec.Priority, Pods: j.spec.Pods, GPUs: j.spec.GPUs(),
+			Wait: -1, Evictions: j.evictions}
 		if j.started >= 0 {
 			r.Wait, r.StartRacks = j.started-j.spec.Arrival, j.startRacks
 		}
@@ -200,7 +206,7 @@ func (e *Engine) JobResults() []JobResult {
 // Summary reports on the run so far.
 func (e *Engine) Summary() Summary {
 	s := Summary{Policy: e.policy.Name(), Ticks: e.now, Jobs: len(e.jobs), Evictions: e.totals.evictions,
-		StrandedGPUTicks: e.totals.strandedTicks, Stuck: e.stuck}
+		StrandedGPUTicks: e.totals.strandedTicks, Stuck: e.stuck, LostGPUTicks: e.totals.lostWork / workUnit}
 	if e.totals.gpuTicks > 0 {
 		s.Utilization = float64(e.totals.activeWork) / float64(e.totals.gpuTicks*workUnit)
 	}

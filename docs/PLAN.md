@@ -350,6 +350,62 @@ want (the reason tools like Kueue and Run:ai exist). `IgnoreTeams` turns it off.
 **Note on earlier tables.** Sections 4.5-4.7 were measured before fair share existed;
 `gpu-scheduler-noteams` reproduces those numbers.
 
+### 4.9 Gang-aware preemption and reclaim (built, Phase 4)
+
+**Problem.** Two scenarios. `urgent`: low-priority 2-node batch jobs fill the cluster
+and a short high-priority job arrives. The default scheduler preempts single pods: the
+urgent job starts in 1 tick but a batch job is left half-placed, stranding 336 GPU-ticks.
+Without preemption ours strands nothing but the urgent job waits 390 ticks. `reclaim`:
+team B borrows the whole cluster with long jobs; team A, owed half, waits 290 ticks.
+
+**Mechanism.** After placement, each gang still waiting (highest priority first) may
+evict running jobs, always whole jobs:
+- *Priority preemption*: any job of strictly lower priority.
+- *Reclaim*: if the gang's team is owed at least the gang's size, jobs of equal or lower
+  priority from teams borrowing beyond their share, never pushing a team below its share.
+
+`ChooseVictims` picks the cheapest set by trial placement: lowest priority level first,
+then the victim that lets the gang fit (or fit more pods), ties by fewest GPUs then
+newest; finally any unneeded victim is spared. The gang is nominated and tried first
+next cycle, ignoring holds, once the victims have gone (like kube-scheduler's nominated
+node, because evicted pods take time to stop). `NoPreemption`, `NoReclaim` and
+`VictimOrder` switch parts off or change the order.
+
+**Results.** `urgent`: one whole batch job evicted, urgent job starts in 1 tick, nothing
+stranded. `reclaim`: team A starts in 1 tick (was 290); two of team B's four jobs are
+evicted, leaving it its half. `noisy-neighbor`: team A's average wait 73 → 1.
+
+Busy days with priorities and a realistic eviction cost
+(`gpusim -bench -days 16 -urgent 0.2 -low 0.3 -evict-cost 10 -policies
+gpu-scheduler-nopreempt,gpu-scheduler`): 20% of jobs urgent, 30% low priority, and every
+eviction throws away 10 ticks of work (the work since the last checkpoint).
+
+| Load | Preemption | Urgent avg | Avg wait | Low-prio avg | GPU use | Lost GPU-ticks/day |
+|---|---|---|---|---|---|---|
+| 85% | off | 50 | 243 | 544 | 76.6% | 0 |
+| 85% | **on (default)** | **18** | 322 | 892 | 72.9% | 10,511 |
+| 95% | off | 54 | 363 | 866 | 79.4% | 0 |
+| 95% | **on (default)** | **19** | 493 | 1386 | 75.4% | 9,118 |
+
+**The honest trade-off.** Urgent jobs wait ~64% less; everyone else waits ~33% longer and
+low-priority work ~65% longer, because evicted jobs redo work and queue again. With free
+evictions the cost looked like ~10%; modeling the restart cost (`SetEvictionCost`)
+showed it is much larger, and it grows the less often jobs checkpoint. The cost only
+appears when users mark jobs urgent: with equal priorities preemption never fires, and
+reclaim on busy days evicts only ~15-20 pods a day for at most ~4% longer waits. So the
+policy decision stays with the users, through priorities, as in Kubernetes.
+
+**Measured and dropped:**
+- *Size-first victim order* (fewest GPUs before priority): within 1-2% of priority-first
+  on a three-level workload. Placement dominates which victim helps; kept as an option.
+- *Spreading evictions* (prefer jobs evicted fewer times): no effect, since usually only
+  one job frees the right machines. Removed.
+- *Cooldown after (re)start*: 10-25 ticks no help; 50 ticks halved evictions and cut
+  waits 7-11% but doubled urgent waits (18 → 37). A policy dial with no clear default;
+  removed for simplicity.
+
+**Known tail.** About 2% of jobs are evicted 3+ times, mostly low-priority ones.
+
 ---
 
 ## 5. Repository layout

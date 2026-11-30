@@ -87,3 +87,27 @@ func TestCrossRackPenaltyRejectsBadValues(t *testing.T) {
 
 // near reports whether two floats are equal up to rounding error.
 func near(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+
+// Each eviction costs the job up to the set number of ticks of progress, once per
+// eviction however many pods go, and the lost work comes out of utilization.
+func TestEvictionCostLosesRecentWork(t *testing.T) {
+	s := scenario(t, "urgent")
+	run := func(cost int64) sim.Summary {
+		e, err := sim.New(s.Nodes, s.Jobs, core.NewScheduler())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.SetEvictionCost(cost); err != nil {
+			t.Fatal(err)
+		}
+		return e.Run(5000)
+	}
+	free, costly := run(0), run(5)
+	// batch-a (2x8) is evicted once at tick 10, having done 10 ticks: it loses 5.
+	if free.LostGPUTicks != 0 || costly.LostGPUTicks != 16*5 {
+		t.Errorf("lost GPU-ticks: %d with no cost, %d with cost 5; want 0 and 80", free.LostGPUTicks, costly.LostGPUTicks)
+	}
+	if costly.Ticks <= free.Ticks || costly.Utilization >= free.Utilization {
+		t.Errorf("free %+v\ncostly %+v\nwant the costly run longer and less utilized", free, costly)
+	}
+}

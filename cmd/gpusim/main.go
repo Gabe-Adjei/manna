@@ -22,6 +22,9 @@ import (
 	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
 )
 
+// evictionCost is the -evict-cost flag, applied to every engine newEngine builds.
+var evictionCost int64
+
 // benchSeeds are the days used for every published benchmark, so results stay comparable.
 var benchSeeds = []uint64{1, 7, 42, 3, 99, 5, 11, 23, 13, 17, 29, 31, 37, 41, 43, 47}
 
@@ -32,6 +35,9 @@ var policies = map[string]func(seed uint64) core.Policy{
 	"gpu-scheduler-spread":       func(uint64) core.Policy { return &core.Scheduler{NodeChoice: core.Spread} },
 	"gpu-scheduler-norack":       func(uint64) core.Policy { return &core.Scheduler{IgnoreRacks: true} },
 	"gpu-scheduler-noteams":      func(uint64) core.Policy { return &core.Scheduler{IgnoreTeams: true} },
+	"gpu-scheduler-nopreempt":    func(uint64) core.Policy { return &core.Scheduler{NoPreemption: true} },
+	"gpu-scheduler-noreclaim":    func(uint64) core.Policy { return &core.Scheduler{NoReclaim: true} },
+	"gpu-scheduler-sizefirst":    func(uint64) core.Policy { return &core.Scheduler{VictimOrder: core.SizeFirst} },
 	"gpu-scheduler-nowait":       func(uint64) core.Policy { return &core.Scheduler{StartSplitRightAway: true} },
 	"gpu-scheduler-holdanywhere": func(uint64) core.Policy { return &core.Scheduler{HoldAnywhere: true} },
 	"gpu-scheduler-besteffort": func(uint64) core.Policy {
@@ -52,6 +58,9 @@ func main() {
 	loads := flag.String("loads", "0.7,0.85,0.95", "comma-separated loads, bench mode")
 	days := flag.Int("days", 8, fmt.Sprintf("mixed-workload days per load, bench mode (max %d)", len(benchSeeds)))
 	penalty := flag.Float64("rack-penalty", 0, "speed lost per extra rack a job spans, in [0, 1)")
+	urgent := flag.Float64("urgent", 0, "share of mixed-workload jobs made urgent (high priority), bench mode")
+	low := flag.Float64("low", 0, "share of mixed-workload jobs made low priority (background), bench mode")
+	evictCost := flag.Int64("evict-cost", 0, "ticks of progress a job loses each time it is evicted")
 	names := flag.String("policies", "kube-default,gpu-scheduler", "comma-separated schedulers: "+strings.Join(policyNames(), ", "))
 	flag.Parse()
 
@@ -70,12 +79,14 @@ func main() {
 		if *days < 1 || *days > len(benchSeeds) {
 			fail(fmt.Errorf("-days must be 1..%d", len(benchSeeds)))
 		}
-		runBench(pols, ls, benchSeeds[:*days], *jobs, *maxTicks, *penalty)
+		evictionCost = *evictCost
+		runBench(pols, ls, benchSeeds[:*days], *jobs, *maxTicks, *penalty, *urgent, *low)
 		return
 	}
 	if *jobs == 0 {
 		*jobs = 60
 	}
+	evictionCost = *evictCost
 	runScenarios(pols, *seed, *jobs, *load, *maxTicks, *penalty)
 }
 
@@ -108,28 +119,38 @@ type row struct {
 	smallSum, smallN       int64
 	bigSum, bigN, bigWorst int64
 	twoPart, twoPartSplit  int
+	urgentSum, urgentN     int64
+	lowSum, lowN           int64
+	evictions              int
+	maxJobEvictions        int // most pod evictions suffered by any single job
+	lost                   int64
 }
 
 // runBench runs every scheduler on the same mixed-workload days at each load and
 // prints one aggregated row per scheduler and load. Every scheduler sees exactly
 // the same jobs, so differences come from scheduling alone.
-func runBench(pols []string, loads []float64, seeds []uint64, jobs int, maxTicks int64, penalty float64) {
-	fmt.Printf("%d days x %d jobs per load, cross-rack penalty %.2f\n", len(seeds), jobs, penalty)
+func runBench(pols []string, loads []float64, seeds []uint64, jobs int, maxTicks int64, penalty, urgent, low float64) {
+	fmt.Printf("%d days x %d jobs per load, cross-rack penalty %.2f, urgent share %.2f, low-priority share %.2f\n",
+		len(seeds), jobs, penalty, urgent, low)
 	fmt.Println("Waits cover jobs that started; read them next to 'never ran' and 'stuck days'.")
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(w, "load\tscheduler\tGPU use\tnever ran\tstuck days\tavg wait\tsmall avg\t32-GPU avg\t32-GPU worst\t2-part split\t")
+	fmt.Fprintln(w, "load\tscheduler\tGPU use\tnever ran\tstuck days\tavg wait\tsmall avg\t32-GPU avg\t32-GPU worst\t2-part split\turgent avg\tlow-prio avg\tevicted pods/day\tmost evictions, one job\tlost GPU-steps/day\t")
 	for _, load := range loads {
 		for _, name := range pols {
 			var r row
 			for _, seed := range seeds {
-				e := newEngine(sim.MixedAtLoad(seed, jobs, load), policies[name](seed), penalty)
+				sc := sim.MixedAtLoad(seed, jobs, load)
+				if urgent > 0 || low > 0 {
+					sc = sim.MarkPriorities(sc, seed, urgent, low)
+				}
+				e := newEngine(sc, policies[name](seed), penalty)
 				s := e.Run(maxTicks)
 				r.add(s, e.JobResults(), len(seeds))
 			}
-			fmt.Fprintf(w, "%.0f%%\t%s\t%.1f%%\t%d/%d\t%d/%d\t%s\t%s\t%s\t%d\t%s\t\n",
+			fmt.Fprintf(w, "%.0f%%\t%s\t%.1f%%\t%d/%d\t%d/%d\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d\t%d\t%d\t\n",
 				100*load, name, 100*r.util, r.neverRan, r.jobs, r.stuck, len(seeds),
 				avg(r.waitSum, r.waitN), avg(r.smallSum, r.smallN), avg(r.bigSum, r.bigN), r.bigWorst,
-				pct(r.twoPartSplit, r.twoPart))
+				pct(r.twoPartSplit, r.twoPart), avg(r.urgentSum, r.urgentN), avg(r.lowSum, r.lowN), r.evictions/len(seeds), r.maxJobEvictions, r.lost/int64(len(seeds)))
 		}
 	}
 	w.Flush()
@@ -142,10 +163,13 @@ func (r *row) add(s sim.Summary, results []sim.JobResult, days int) {
 	r.util += s.Utilization / float64(days)
 	r.jobs += s.Jobs
 	r.neverRan += s.NeverRan
+	r.evictions += s.Evictions
+	r.lost += s.LostGPUTicks
 	if s.Stuck {
 		r.stuck++
 	}
 	for _, j := range results {
+		r.maxJobEvictions = max(r.maxJobEvictions, j.Evictions)
 		if j.Wait < 0 {
 			continue
 		}
@@ -159,6 +183,14 @@ func (r *row) add(s sim.Summary, results []sim.JobResult, days int) {
 			r.bigSum += j.Wait
 			r.bigN++
 			r.bigWorst = max(r.bigWorst, j.Wait)
+		}
+		switch j.Priority {
+		case sim.UrgentPriority:
+			r.urgentSum += j.Wait
+			r.urgentN++
+		case sim.LowPriority:
+			r.lowSum += j.Wait
+			r.lowN++
 		}
 		if j.Pods == 2 {
 			r.twoPart++
@@ -176,6 +208,9 @@ func newEngine(sc sim.Scenario, p core.Policy, penalty float64) *sim.Engine {
 		fail(err)
 	}
 	if err := e.SetCrossRackPenalty(penalty); err != nil {
+		fail(err)
+	}
+	if err := e.SetEvictionCost(evictionCost); err != nil {
 		fail(err)
 	}
 	return e
@@ -245,7 +280,7 @@ func parsePolicies(s string) ([]string, error) {
 
 // policyNames lists the schedulers in a fixed order for help text and errors.
 func policyNames() []string {
-	return []string{"kube-default", "gpu-scheduler", "gpu-scheduler-noteams", "gpu-scheduler-norack", "gpu-scheduler-nowait",
+	return []string{"kube-default", "gpu-scheduler", "gpu-scheduler-noteams", "gpu-scheduler-nopreempt", "gpu-scheduler-noreclaim", "gpu-scheduler-sizefirst", "gpu-scheduler-norack", "gpu-scheduler-nowait",
 		"gpu-scheduler-holdanywhere", "gpu-scheduler-besteffort", "gpu-scheduler-spread", "gpu-scheduler-snapshot"}
 }
 

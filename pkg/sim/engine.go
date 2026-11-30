@@ -7,7 +7,8 @@
 //     partially placed job are "stranded": allocated but doing no work.
 //   - Pods of jobs arriving in the same tick are created round-robin, the way
 //     several job controllers racing each other would create them.
-//   - An evicted job keeps its progress, as if it resumes from a checkpoint.
+//   - An evicted job keeps its progress, as if it resumes from a checkpoint,
+//     unless SetEvictionCost says each eviction loses some recent work.
 //   - A job whose pods span several racks can run slower, because every training
 //     step waits on the slower links between racks (SetCrossRackPenalty). Off by
 //     default, so results only include it when a run asks for it.
@@ -94,6 +95,8 @@ type Engine struct {
 	crossRackPenalty float64
 	// stuck is set when the run can never progress again (see Stuck).
 	stuck bool
+	// evictionCost is the ticks of progress a job loses each time it is evicted.
+	evictionCost int64
 	// held is the latest decision's machines saved for a protected job, for the frame.
 	held map[string]string
 }
@@ -129,6 +132,17 @@ func (e *Engine) checkStuck(f Frame) bool {
 // make a fraction of a tick's progress.
 const workUnit = 1000
 
+// SetEvictionCost makes every eviction cost a job up to ticks of progress: the
+// work since its last checkpoint, plus restarting. 0 (the default) means evicted
+// jobs resume exactly where they stopped. Lost work is taken out of utilization.
+func (e *Engine) SetEvictionCost(ticks int64) error {
+	if ticks < 0 {
+		return fmt.Errorf("eviction cost %d must not be negative", ticks)
+	}
+	e.evictionCost = ticks
+	return nil
+}
+
 // SetCrossRackPenalty makes jobs spanning several racks slower: speed is
 // multiplied by (1 - p) for each rack beyond the first. 0 (the default) means
 // placement never affects speed.
@@ -152,6 +166,7 @@ func (e *Engine) speed(j *jobRun) int64 {
 type totals struct {
 	gpuTicks      int64
 	activeWork    int64 // GPU-ticks of useful work, in workUnits
+	lostWork      int64 // GPU-ticks of work thrown away by evictions, in workUnits
 	strandedTicks int64
 	evictions     int
 }
@@ -246,7 +261,9 @@ func (e *Engine) Step() Frame {
 	d := e.policy.Schedule(e.snap, pending, jobs)
 	e.held = d.Held
 
-	// 3. Evictions, then bindings.
+	// 3. Evictions, then bindings. A job loses work once per eviction, however
+	// many of its pods go.
+	lostThisStep := map[*jobRun]bool{}
 	for _, id := range d.Evictions {
 		t := e.snap.Task(id)
 		if t == nil {
@@ -258,6 +275,13 @@ func (e *Engine) Step() Frame {
 		j.placed--
 		j.evictions++
 		e.totals.evictions++
+		if e.evictionCost > 0 && !lostThisStep[j] {
+			lostThisStep[j] = true
+			lost := min(j.work, e.evictionCost*workUnit)
+			j.work -= lost
+			e.totals.activeWork -= j.spec.GPUs() * lost
+			e.totals.lostWork += j.spec.GPUs() * lost
+		}
 		e.pending[id] = t
 		ev("evict", j.spec.ID, id, p.Node, "preempted")
 	}

@@ -45,6 +45,26 @@ export const STORIES: Record<string, StoryCopy> = {
       'before starting the next. Two machines stay completely empty, so "train" starts the ' +
       'moment it arrives at step 5.',
   },
+  urgent: {
+    title: 'An urgent job arrives',
+    blurb: 'Low-priority batch jobs fill the cluster. A short, high-priority job arrives and needs room now.',
+    watch:
+      'At step 10 the urgent job arrives. The default scheduler stops single parts of batch jobs to make ' +
+      'room: it starts fast, but a batch job is left half-running, its other part holding GPUs (orange).',
+    watchOurs:
+      'At step 10 our scheduler stops one whole batch job, both of its parts, and the urgent job starts ' +
+      'at step 11. Nothing is left half-running, and the stopped job picks up later where it left off.',
+  },
+  reclaim: {
+    title: 'Taking back borrowed GPUs',
+    blurb: 'Team B borrows the whole cluster while team A is idle. Then team A needs its half back.',
+    watch:
+      'Team A\'s job arrives at step 10 and waits about 290 steps for team B\'s long jobs to finish, ' +
+      'even though half the cluster is team A\'s.',
+    watchOurs:
+      'Team A is owed its half, so at step 10 our scheduler stops two of team B\'s jobs, exactly the ' +
+      'GPUs team B borrowed, and team A starts at step 11. Team B keeps its own half.',
+  },
   'noisy-neighbor': {
     title: 'One team floods the cluster',
     blurb: 'Two teams are each promised half the GPUs. Team B submits 16 big jobs at once; team A keeps sending small ones.',
@@ -122,6 +142,18 @@ export function statusText(j: JobView): string {
   }
 }
 
+// quoteList turns "a, b" into "a" and "b".
+function quoteList(ids: string): string {
+  return list(ids.split(', '))
+}
+
+// evictedNote explains that a job was stopped before to make room for other work.
+function evictedNote(j: JobView): string {
+  const times = Math.max(1, Math.round(j.evictions / j.pods))
+  return ` It was stopped ${times === 1 ? 'once' : `${times} times`} to make room for more important work, and ` +
+    'picks up from where it left off when it restarts.'
+}
+
 /** Turns the scheduler's kube-style reason into a sentence anyone can read. */
 export function whyText(j: JobView): string {
   if (j.state === 'running' && j.speed) {
@@ -160,6 +192,17 @@ export function whyText(j: JobView): string {
     } else if (heldFor) {
       text += ` Some machines are being saved for "${heldFor[2]}", which has waited longer.`
     }
+    // Preemption and reclaim: this job is having other jobs stopped to make room.
+    const preempting = r.match(/Preempting lower-priority ([\w, -]+);/)
+    const reclaiming = r.match(/Reclaiming GPUs borrowed by ([\w, -]+): evicting ([\w, -]+);/)
+    if (reclaiming) {
+      text += ` Its team is owed GPUs that ${reclaiming[1]} borrowed, so ${quoteList(reclaiming[2])} ` +
+        'are being stopped to give them back. It starts next step.'
+    } else if (preempting) {
+      text += ` It is more urgent, so lower-priority ${quoteList(preempting[1])} are being stopped to ` +
+        'make room. It starts next step.'
+    }
+    if (j.evictions > 0) text += evictedNote(j)
     return text
   }
   const out: string[] = []
@@ -300,7 +343,7 @@ export function eventText(e: SimEvent, detailed: boolean): string | null {
   switch (e.kind) {
     case 'arrive': return `${who} arrived${e.msg ? ` (${e.msg.replace(/pod\(s\)/, 'part(s)')})` : ''}.`
     case 'bind': return detailed ? `A part of ${who} was placed on ${e.node ? machineName(e.node) : 'a machine'}.` : null
-    case 'evict': return `A part of ${e.job ? who : e.task ?? 'a job'} was kicked off ${e.node ? machineName(e.node) : 'its machine'}.`
+    case 'evict': return `A part of ${e.job ? who : e.task ?? 'a job'} was stopped on ${e.node ? machineName(e.node) : 'its machine'} to make room; the job goes back in line.`
     case 'start': return `${who} has all its parts and started running${e.msg ? ` (${e.msg.replace('tick', 'step')})` : ''}.`
     case 'finish': return `${who} finished and freed its GPUs.`
     case 'error': return `Error: ${e.msg ?? 'unknown'}`

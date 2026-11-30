@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/gabeadjei/gpu-scheduler/pkg/core"
 )
@@ -112,8 +113,40 @@ func Scenarios() []Scenario {
 				return js
 			}(),
 		},
+		{
+			Name:  "urgent",
+			Title: "An urgent job arrives",
+			Description: "Two low-priority 2-node batch jobs fill the cluster for 400 ticks. At tick 10 a " +
+				"high-priority 2-node job arrives that needs only 20 ticks.",
+			Nodes: DGXCluster(2, 2),
+			Jobs: []JobSpec{
+				withPriority(job("batch-a", "team-a", 0, 2, 8, 400), 0),
+				withPriority(job("batch-b", "team-a", 0, 2, 8, 400), 0),
+				withPriority(job("urgent", "team-a", 10, 2, 8, 20), 100),
+			},
+		},
+		{
+			Name:  "reclaim",
+			Title: "Taking back borrowed GPUs",
+			Description: "Team B borrows the whole cluster with four long jobs while team A is idle. At " +
+				"tick 10 team A submits a 2-node job and is owed half the cluster.",
+			Nodes: DGXCluster(2, 2),
+			Jobs: func() []JobSpec {
+				var js []JobSpec
+				for i := range 4 {
+					js = append(js, job(fmt.Sprintf("long-%d", i+1), "team-b", 0, 1, 8, 300))
+				}
+				return append(js, job("train", "team-a", 10, 2, 8, 40))
+			}(),
+		},
 		Mixed(1, 60),
 	}
+}
+
+// withPriority returns js with its priority set; higher runs first.
+func withPriority(js JobSpec, p int32) JobSpec {
+	js.Priority = p
+	return js
 }
 
 // jobClass is one kind of job in the mixed workload.
@@ -188,6 +221,32 @@ func MixedAtLoad(seed uint64, n int, load float64) Scenario {
 }
 
 // pickClass maps a random number in [0, 1) to a job class according to the shares in mix.
+// Priorities MarkPriorities gives jobs; jobs it leaves alone keep priority 0.
+const (
+	UrgentPriority = 100
+	LowPriority    = -100
+)
+
+// MarkPriorities returns sc with about urgent of its jobs made urgent and about low
+// of them made low priority (background work), chosen at random from seed. It uses
+// its own random numbers, so the jobs themselves are exactly those of the unmarked
+// workload.
+func MarkPriorities(sc Scenario, seed uint64, urgent, low float64) Scenario {
+	rng := rand.New(rand.NewPCG(seed, 0x75726765))
+	jobs := slices.Clone(sc.Jobs)
+	for i := range jobs {
+		switch p := rng.Float64(); {
+		case p < urgent:
+			jobs[i].Priority = UrgentPriority
+		case p < urgent+low:
+			jobs[i].Priority = LowPriority
+		}
+	}
+	sc.Jobs = jobs
+	sc.Description += fmt.Sprintf(" About %.0f%% of jobs are urgent and %.0f%% low priority.", 100*urgent, 100*low)
+	return sc
+}
+
 func pickClass(p float64) jobClass {
 	for _, c := range mix {
 		if p < c.share {

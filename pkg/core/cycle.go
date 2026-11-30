@@ -40,7 +40,11 @@ import (
 //     one team flooding the queue cannot lock the others out. Within a team the
 //     order stays priority, then age. Taking borrowed GPUs back right away needs
 //     preemption; until then they return to the owed team as they free up.
-//   - Not yet: gang-aware preemption.
+//   - Gang-aware preemption (done): a gang that still cannot start may evict
+//     lower-priority jobs, always whole jobs, chosen by ChooseVictims. Reclaim: a
+//     gang of a team owed GPUs may also evict jobs, of equal or lower priority, of
+//     teams borrowing beyond their share, never pushing them below it. The gang is
+//     nominated and tried first next cycle, once the victims have gone.
 type Scheduler struct {
 	Trigger    Trigger
 	NodeChoice NodeChoice
@@ -62,6 +66,16 @@ type Scheduler struct {
 	// IgnoreTeams turns fair share off: gangs are tried in priority-then-age order
 	// whatever team they belong to. Kept to measure what fair share adds.
 	IgnoreTeams bool
+	// NoPreemption turns preemption off: a waiting gang never evicts running jobs.
+	NoPreemption bool
+	// NoReclaim turns reclaim off: a team owed GPUs gets them back only as the
+	// borrowing team's jobs finish, never by evicting them.
+	NoReclaim bool
+	// VictimOrder decides what matters most when choosing victims (see VictimOrder).
+	VictimOrder VictimOrder
+	// nominated holds the job IDs that preempted last cycle; they are tried first
+	// this cycle, before any other gang, so nobody else takes the freed GPUs.
+	nominated map[string]bool
 	// skipped is, per waiting job, the GPUs of newer gangs that started while it
 	// waited. Only TriggerSkippedTally uses it.
 	skipped map[string]int64
@@ -128,11 +142,16 @@ func (sc *Scheduler) Schedule(snap *Snapshot, pending []*Task, jobs map[string]*
 	// gang this cycle. (Deciding it on reaching the protected gang let gangs tried
 	// earlier, which fair share often puts first, take the machines being emptied.)
 	protected, held := sc.protect(s, gangs)
+	nominated := sc.nominated
+	sc.nominated = nil
 
 	var started, waiting []*Gang
-	next := sc.order(s, gangs, shares)
+	next := sc.nominatedFirst(gangs, nominated, func(rest []*Gang) func([]*Gang) *Gang {
+		return sc.order(s, rest, shares)
+	})
 	for g := next(nil); g != nil; g = next(started) {
-		bindings, fitted, ok, waitRack, pick := sc.try(s, g, held, g == protected)
+		// The protected gang and nominated gangs may use held machines.
+		bindings, fitted, ok, waitRack, pick := sc.try(s, g, held, g == protected || nominated[g.Job.ID])
 		if ok {
 			d.Bindings = append(d.Bindings, bindings...)
 			started = append(started, g)
@@ -164,8 +183,135 @@ func (sc *Scheduler) Schedule(snap *Snapshot, pending []*Task, jobs map[string]*
 			d.Held[n] = protected.Job.ID
 		}
 	}
+	if !sc.NoPreemption {
+		sc.preempt(s, &d, waiting, started)
+	}
 	sc.tally(started, waiting, shares)
 	return d
+}
+
+// nominatedFirst hands out the gangs nominated last cycle first, in the usual
+// order, then every other gang in the order rest builds.
+func (sc *Scheduler) nominatedFirst(gangs []*Gang, nominated map[string]bool,
+	rest func([]*Gang) func([]*Gang) *Gang) func([]*Gang) *Gang {
+	var first, others []*Gang
+	for _, g := range gangs {
+		if nominated[g.Job.ID] {
+			first = append(first, g)
+		} else {
+			others = append(others, g)
+		}
+	}
+	next := rest(others)
+	return func(started []*Gang) *Gang {
+		if len(first) > 0 {
+			g := first[0]
+			first = first[1:]
+			return g
+		}
+		return next(started)
+	}
+}
+
+// preempt lets gangs that are still waiting evict lower-priority jobs. Gangs go
+// highest priority first. For each, the candidates are running jobs of strictly
+// lower priority that did not start this cycle and are not already being evicted;
+// ChooseVictims picks the cheapest whole jobs whose removal lets it fit. The
+// victims' pods are added to the evictions, the gang's space is reserved in s so
+// later preemptors this cycle do not count on it, and the gang is nominated to go
+// first next cycle, when the victims have gone.
+func (sc *Scheduler) preempt(s *Snapshot, d *Decision, waiting, started []*Gang) {
+	startedJobs := map[string]bool{}
+	for _, g := range started {
+		startedJobs[g.Job.ID] = true
+	}
+	evicted := map[string]bool{}
+	reclaim := !sc.NoReclaim && !sc.IgnoreTeams
+	order := slices.Clone(waiting)
+	slices.SortStableFunc(order, func(a, b *Gang) int {
+		return cmp.Or(cmp.Compare(b.Job.Priority, a.Job.Priority), cmp.Compare(a.Job.Created, b.Job.Created))
+	})
+	for _, g := range order {
+		// Shares as they stand now, after this cycle's placements and evictions so far.
+		var shares map[string]TeamShare
+		mayReclaim := false
+		if reclaim {
+			shares = TeamShares(s, waiting, sc.FixedShares)
+			mayReclaim = g.GPUs() <= shares[g.Job.Queue].Owed()
+		}
+		var candidates []*RunningJob
+		for _, j := range RunningJobs(s) {
+			if startedJobs[j.ID] || evicted[j.ID] {
+				continue
+			}
+			lower := j.Priority < g.Job.Priority
+			borrowed := mayReclaim && j.Queue != g.Job.Queue && j.Priority <= g.Job.Priority &&
+				shares[j.Queue].Owed() < 0
+			if lower || borrowed {
+				candidates = append(candidates, j)
+			}
+		}
+		if len(candidates) == 0 {
+			continue
+		}
+		fits := func(t *Snapshot) (int, bool) {
+			_, fitted, ok, _, _ := sc.try(t.Clone(), g, nil, true)
+			return fitted, ok
+		}
+		victims, ok := ChooseVictims(s, candidates, fits, sc.VictimOrder)
+		if !ok || len(victims) == 0 {
+			continue
+		}
+		if mayReclaim && !keepsShares(victims, g, shares) {
+			continue // reclaiming would push a borrowing team below its own share
+		}
+		var names []string
+		reclaimed := map[string]bool{} // teams whose borrowed GPUs are taken back
+		for _, v := range victims {
+			evicted[v.ID] = true
+			names = append(names, v.ID)
+
+			if v.Priority >= g.Job.Priority {
+				reclaimed[v.Queue] = true
+			}
+			for _, t := range v.Tasks {
+				d.Evictions = append(d.Evictions, t.ID)
+				_ = s.Remove(t.ID)
+			}
+		}
+		sc.try(s, g, nil, true) // reserve its space for the rest of this cycle
+		if sc.nominated == nil {
+			sc.nominated = map[string]bool{}
+		}
+		sc.nominated[g.Job.ID] = true
+		slices.Sort(names)
+		why := "Preempting lower-priority"
+		if len(reclaimed) > 0 {
+			why = fmt.Sprintf("Reclaiming GPUs borrowed by %s: evicting", strings.Join(sortedKeys(reclaimed), ", "))
+		}
+		for _, t := range g.Tasks {
+			d.Pending[t.ID] += fmt.Sprintf(" %s %s; it starts next step, once they have left.", why, strings.Join(names, ", "))
+		}
+	}
+}
+
+// keepsShares reports whether evicting victims leaves every team at or above its
+// share, counting only victims evicted by reclaim (equal or higher priority than
+// g's jobs would not be candidates otherwise; lower-priority victims may be
+// evicted by priority preemption regardless of shares).
+func keepsShares(victims []*RunningJob, g *Gang, shares map[string]TeamShare) bool {
+	lost := map[string]int64{}
+	for _, v := range victims {
+		if v.Priority >= g.Job.Priority {
+			lost[v.Queue] += v.GPUs()
+		}
+	}
+	for team, gpus := range lost {
+		if sh := shares[team]; sh.Used-gpus < sh.Deserved {
+			return false
+		}
+	}
+	return true
 }
 
 // protect picks this cycle's protected gang, if any: the first gang in the usual

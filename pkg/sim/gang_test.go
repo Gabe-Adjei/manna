@@ -154,3 +154,40 @@ func TestFairShareStopsAFloodingTeamLockingOthersOut(t *testing.T) {
 		t.Errorf("team-a avg wait: %d without fair share, %d with; want >300 without and <100 with", off, on)
 	}
 }
+
+// An urgent high-priority job arrives while two low-priority batch jobs fill the
+// cluster. The default scheduler preempts single pods and strands the rest of a
+// batch job; gpu-scheduler evicts exactly one whole batch job (both of its pods),
+// strands nothing, and the urgent job starts the next tick.
+func TestPreemptionEvictsOneWholeJobForTheUrgentOne(t *testing.T) {
+	s := scenario(t, "urgent")
+	e := gangEngine(t, s)
+	sum := e.Run(5000)
+	if sum.Evictions != 2 || sum.StrandedGPUTicks != 0 || sum.Finished != 3 {
+		t.Errorf("summary = %+v; want 2 pods (one job) evicted, nothing stranded, all finished", sum)
+	}
+	for _, r := range e.JobResults() {
+		if r.ID == "urgent" && r.Wait > 1 {
+			t.Errorf("urgent waited %d ticks, want at most 1", r.Wait)
+		}
+	}
+	base := engine(t, s).Run(5000)
+	if base.StrandedGPUTicks == 0 {
+		t.Errorf("baseline summary = %+v; want it to strand GPUs by evicting single pods", base)
+	}
+}
+
+// Team-b borrows the whole cluster with long jobs; team-a is owed half. Reclaim
+// evicts just enough of team-b's jobs (two of four) for team-a's 2x8 job to start
+// the next tick, instead of after team-b's jobs finish.
+func TestReclaimReturnsBorrowedGPUsRightAway(t *testing.T) {
+	s := scenario(t, "reclaim")
+	e := gangEngine(t, s)
+	sum := e.Run(5000)
+	if sum.Evictions != 2 || sum.StrandedGPUTicks != 0 || sum.Finished != len(s.Jobs) {
+		t.Errorf("summary = %+v; want two pods evicted, nothing stranded, all finished", sum)
+	}
+	if w := teamAvgWait(t, e, "team-a"); w > 1 {
+		t.Errorf("team-a waited %d ticks, want at most 1", w)
+	}
+}
