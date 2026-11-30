@@ -23,7 +23,7 @@ import (
 	"math/rand/v2"
 	"slices"
 
-	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/core"
 )
 
 const (

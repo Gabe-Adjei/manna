@@ -6,8 +6,8 @@ package sim_test
 import (
 	"testing"
 
-	"github.com/gabeadjei/manna/pkg/core"
-	"github.com/gabeadjei/manna/pkg/sim"
+	"github.com/Gabe-Adjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/sim"
 )
 
 // gangEngine builds a simulator for s driven by Manna.

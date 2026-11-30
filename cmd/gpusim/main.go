@@ -17,9 +17,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/gabeadjei/manna/pkg/baseline"
-	"github.com/gabeadjei/manna/pkg/core"
-	"github.com/gabeadjei/manna/pkg/sim"
+	"github.com/Gabe-Adjei/manna/pkg/baseline"
+	"github.com/Gabe-Adjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/sim"
 )
 
 // evictionCost is the -evict-cost flag, applied to every engine newEngine builds.

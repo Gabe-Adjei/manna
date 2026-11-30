@@ -9,7 +9,7 @@ import (
 	"math/rand/v2"
 	"slices"
 
-	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/core"
 )
 
 // DGX H100 node shape: 8 GPUs, 2x56-core CPUs, 2 TB RAM.

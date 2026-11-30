@@ -15,7 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/core"
 )
 
 // Labels and resource names the scheduler reads. hack/fake-gpus.sh sets the node

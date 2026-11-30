@@ -19,7 +19,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/record"
 
-	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/core"
 )
 
 // runner returns a Runner over a fake cluster holding objs, and its event recorder.

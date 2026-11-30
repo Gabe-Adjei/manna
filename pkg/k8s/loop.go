@@ -19,7 +19,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/record"
 
-	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/core"
 )
 
 // Runner drives a core.Policy against a real cluster.

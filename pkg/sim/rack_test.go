@@ -6,8 +6,8 @@ package sim_test
 import (
 	"testing"
 
-	"github.com/gabeadjei/manna/pkg/core"
-	"github.com/gabeadjei/manna/pkg/sim"
+	"github.com/Gabe-Adjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/sim"
 )
 
 // placeOn is a test policy that binds each pending pod to a fixed node.

@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"syscall/js"
 
-	"github.com/gabeadjei/manna/pkg/baseline"
-	"github.com/gabeadjei/manna/pkg/core"
-	"github.com/gabeadjei/manna/pkg/sim"
+	"github.com/Gabe-Adjei/manna/pkg/baseline"
+	"github.com/Gabe-Adjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/sim"
 )
 
 // policyInfo describes a scheduler to the dashboard: its id, display title, and

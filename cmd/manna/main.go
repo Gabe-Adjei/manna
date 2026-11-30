@@ -24,8 +24,8 @@ import (
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/record"
 
-	"github.com/gabeadjei/manna/pkg/core"
-	"github.com/gabeadjei/manna/pkg/k8s"
+	"github.com/Gabe-Adjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/k8s"
 )
 
 // Set at build time with -ldflags "-X main.version=...".

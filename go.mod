@@ -1,4 +1,4 @@
-module github.com/gabeadjei/manna
+module github.com/Gabe-Adjei/manna
 
 go 1.27.4
 

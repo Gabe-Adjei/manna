@@ -24,7 +24,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/core"
 )
 
 // JobSpec describes a job in a workload.

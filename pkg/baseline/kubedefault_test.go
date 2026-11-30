@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gabeadjei/manna/pkg/core"
-	"github.com/gabeadjei/manna/pkg/sim"
+	"github.com/Gabe-Adjei/manna/pkg/core"
+	"github.com/Gabe-Adjei/manna/pkg/sim"
 )
 
 // cluster is an empty 2-rack, 4-node, 32-GPU cluster.

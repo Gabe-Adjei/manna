@@ -7,8 +7,8 @@ package sim_test
 import (
 	"testing"
 
-	"github.com/gabeadjei/manna/pkg/baseline"
-	"github.com/gabeadjei/manna/pkg/sim"
+	"github.com/Gabe-Adjei/manna/pkg/baseline"
+	"github.com/Gabe-Adjei/manna/pkg/sim"
 )
 
 // scenario returns the built-in scenario with the given name, failing the test if missing.

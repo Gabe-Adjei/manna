@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/gabeadjei/manna/pkg/sim"
+	"github.com/Gabe-Adjei/manna/pkg/sim"
 )
 
 // The work that arrives should match the requested load: GPU-ticks asked for,
