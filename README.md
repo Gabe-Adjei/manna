@@ -3,6 +3,9 @@
 **A GPU scheduler for Kubernetes where no team gets too much, no team goes without, and
 no GPU is hoarded.**
 
+**[Try the live demo](https://gabe-adjei.github.io/manna/):** Manna and the default
+Kubernetes scheduler run the same jobs side by side in your browser. Nothing to install.
+
 Manna starts distributed training jobs whole (gang scheduling), keeps their pods close
 (rack topology), packs small jobs tightly (GPU bin-packing), shares the cluster fairly
 between teams, and makes room for urgent work by evicting whole jobs, never half of one.
