@@ -6,7 +6,7 @@ IMG       ?= gpu-scheduler:dev
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS   := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build test vet fmt lint docker-build kind-up kind-down fake-gpus kind-load deploy undeploy gpus wasm web-deps web-dev web-build clean
+.PHONY: all build test vet fmt lint docker-build kind-up kind-down fake-gpus kind-load deploy undeploy demos gpus wasm web-deps web-dev web-build clean
 
 # Everything CI checks: formatting and vet, tests, then build.
 all: lint test build
@@ -56,6 +56,14 @@ deploy: kind-load
 	kubectl --context kind-$(CLUSTER) apply -f deploy/
 	kubectl --context kind-$(CLUSTER) -n gpu-scheduler rollout restart deployment/gpu-scheduler
 	kubectl --context kind-$(CLUSTER) -n gpu-scheduler rollout status deployment/gpu-scheduler --timeout=120s
+
+# Run the four interview demos against the scheduler deployed in kind. Each narrates,
+# checks the result (failing loudly if wrong) and cleans up after itself.
+demos:
+	CLUSTER=$(CLUSTER) ./hack/demo-gang.sh
+	CLUSTER=$(CLUSTER) ./hack/demo-topology.sh
+	CLUSTER=$(CLUSTER) ./hack/demo-binpack.sh
+	CLUSTER=$(CLUSTER) ./hack/demo-reclaim.sh
 
 # Remove the scheduler from the kind cluster.
 undeploy:

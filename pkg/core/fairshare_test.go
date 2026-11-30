@@ -172,3 +172,22 @@ func TestHoldAppliesToGangsTriedBeforeTheProtectedOne(t *testing.T) {
 		t.Errorf("held = %v, want n3 and n4 held for big", d.Held)
 	}
 }
+
+// Found on the real cluster: kube-system and other namespaces run pods that use no
+// GPUs. They must not count as teams, or the GPUs get split five ways and a team that
+// is owed half the cluster looks owed a fifth (and could not reclaim).
+func TestTeamsUsingNoGPUsGetNoShare(t *testing.T) {
+	s := NewSnapshot(fourNodes())
+	for i := 1; i <= 4; i++ {
+		teamTask(t, s, "b"+nodeName(i), "team-b", nodeName(i), 8)
+	}
+	sys := task("coredns", 0) // a CPU-only system pod
+	sys.Queue = "kube-system"
+	if err := s.Record(sys, "n1"); err != nil {
+		t.Fatal(err)
+	}
+	got := TeamShares(s, []*Gang{waitingGang("dev", "team-a")}, nil)
+	if _, ok := got["kube-system"]; ok || got["team-a"].Deserved != 16 || got["team-b"].Deserved != 16 {
+		t.Errorf("shares = %+v; want team-a and team-b at 16 each, kube-system not a team", got)
+	}
+}
