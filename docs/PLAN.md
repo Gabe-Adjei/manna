@@ -454,10 +454,10 @@ gpu-scheduler/
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 1. Scaffold ✅ | go.mod, Makefile, Dockerfile, CI skeleton, kind-up.sh with fake GPUs + labels | `make kind-up` shows 4 nodes × 8 `nvidia.com/gpu` |
-| 2. Baseline + engine | `pkg/core` types and snapshot, `pkg/baseline` model of the default kube-scheduler, `pkg/sim` step-by-step engine and scenarios | tests show the baseline stranding GPUs, fragmenting and deadlocking |
-| 3. Front end | Go→WASM bridge and `web/` dashboard showing the baseline live | the failure scenarios are visible in a browser |
-| 4. gpu-scheduler policy | gang, topology, bin-pack, fair share, preemption, added one at a time, each visible side by side | each feature has tests and a visible win in the UI |
-| 5. K8s adapter | informers, Bind, Evict, Events, leader election, metrics, persist the starvation tally as a gang annotation (4.5) | `kubectl apply -f examples/training-job-32gpu.yaml` → 4 pods Running on one rack |
+| 2. Baseline + engine ✅ | `pkg/core` types and snapshot, `pkg/baseline` model of the default kube-scheduler, `pkg/sim` step-by-step engine and scenarios | tests show the baseline stranding GPUs, fragmenting and deadlocking |
+| 3. Front end ✅ | Go→WASM bridge and `web/` dashboard showing the baseline live | the failure scenarios are visible in a browser |
+| 4. gpu-scheduler policy ✅ | gang, topology, bin-pack, fair share, preemption, added one at a time, each visible side by side | each feature has tests and a visible win in the UI |
+| 5. K8s adapter ✅ | informers, Bind, Evict, Events, leader election, metrics, persist the starvation tally as a gang annotation (4.5) | `kubectl apply -f examples/training-job-32gpu.yaml` → 4 pods Running on one rack |
 | 6. Demos + validation | 4 scripted demos; same workload through the real default scheduler and the baseline model, placements compared | demos pass; baseline model matches the real scheduler |
 | 7. Results + polish | `gpusim` benchmark vs baseline in RESULTS.md, README, diagram, GitHub Pages deploy, resume bullets | someone else can clone & run in 10 min |
 
@@ -471,6 +471,45 @@ CPU and memory only (GPUs are not scored by default), the 100m/200Mi non-zero re
 random tie-breaking, and DefaultPreemption victim selection. PDBs, affinities and topology spread
 are omitted because the GPU workloads here don't use them. Where the model must assume something,
 it assumes in the default scheduler's favor (for example, evicted jobs resume from a checkpoint).
+
+### Phase 5 notes: running on Kubernetes (built)
+
+`pkg/k8s` is the only package that imports Kubernetes libraries (client-go v0.37); the
+scheduling code is the same `pkg/core` the simulator and dashboard run.
+
+- **Reading the cluster.** Nodes become `core.Node` (allocatable GPUs/CPU/memory, rack
+  and GPU-model labels; NoSchedule/NoExecute taints and cordons mean "no new pods").
+  Every pod holding resources is recorded, whoever scheduled it (`Snapshot.Record`
+  skips the fit check: the cluster is what it is). Pods being deleted are `Leaving`.
+- **Waiting pods.** Pods with `schedulerName: gpu-scheduler` form gangs by the
+  `gpu-scheduler.io/gang-name` label; the namespace is the team. A gang waits until all
+  its pods exist (`gpu-scheduler.io/gang-min-members`), so part of a gang is never placed.
+- **The loop.** Every second: read, schedule, evict, bind (binding API), and post events:
+  `Scheduled`, `Preempted`, and `FailedScheduling` with the scheduler's reason, only when
+  the reason changes. Preemption plans as if `Leaving` pods were gone and never picks
+  them again, so a preemptor waits for its victims instead of evicting more.
+- **Safety.** Leader election on a Lease (only the holder schedules; a copy that loses it
+  exits). The starvation tally is saved on waiting pods
+  (`gpu-scheduler.io/skipped-gpus`) and restored by a new leader. `/metrics` and
+  `/healthz` (a leader with no cycle for 30 s is unhealthy).
+- **Deployment.** `deploy/`: least-privilege RBAC (each rule commented) and a 2-replica
+  Deployment, non-root, read-only filesystem. `make deploy` builds, loads and rolls out.
+
+**Verified on the kind cluster:** `kubectl apply -f examples/training-job-32gpu.yaml`
+puts all 4 pods Running, one per machine, about 2 seconds after submission; a second
+32-GPU job waits whole with the reason in `kubectl describe`; the urgent job evicts
+exactly one whole batch job and starts ~2 s later, and the Job controller recreates the
+evicted pods (after its ~20 s delay) as a waiting gang; deleting the leader pod hands
+over in under a second.
+
+**Simplifications, to revisit if the project grows:**
+- Each cycle lists all nodes and pods. Fine for this cluster; a large one should use
+  informers (a watched local cache).
+- Binding is per pod (Kubernetes has no atomic multi-pod bind). If a bind fails midway,
+  the next cycle sees the bound pods as running members and places the rest as a gang,
+  so a brief partial placement is possible.
+- Taint tolerations are not modeled: a tainted node takes none of our pods.
+- Metrics are hand-written Prometheus text, not the client library.
 
 ### The four demos (what you show in an interview)
 1. **Gang**: submit a 4×8-GPU job onto a cluster with 24 GPUs free → stays Pending with a

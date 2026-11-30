@@ -6,7 +6,7 @@ IMG       ?= gpu-scheduler:dev
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS   := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build test vet fmt lint docker-build kind-up kind-down fake-gpus kind-load gpus wasm web-deps web-dev web-build clean
+.PHONY: all build test vet fmt lint docker-build kind-up kind-down fake-gpus kind-load deploy undeploy gpus wasm web-deps web-dev web-build clean
 
 # Everything CI checks: formatting and vet, tests, then build.
 all: lint test build
@@ -50,6 +50,16 @@ fake-gpus:
 # Copy the scheduler image into the local cluster.
 kind-load: docker-build
 	kind load docker-image $(IMG) --name $(CLUSTER)
+
+# Build the scheduler image, load it into the kind cluster and (re)deploy it there.
+deploy: kind-load
+	kubectl --context kind-$(CLUSTER) apply -f deploy/
+	kubectl --context kind-$(CLUSTER) -n gpu-scheduler rollout restart deployment/gpu-scheduler
+	kubectl --context kind-$(CLUSTER) -n gpu-scheduler rollout status deployment/gpu-scheduler --timeout=120s
+
+# Remove the scheduler from the kind cluster.
+undeploy:
+	kubectl --context kind-$(CLUSTER) delete -f deploy/ --ignore-not-found
 
 # Show each node with its GPU count, rack and GPU model.
 gpus:

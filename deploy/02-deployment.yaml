@@ -1,0 +1,57 @@
+# Two copies of gpu-scheduler. Leader election makes only one of them schedule; if
+# it dies, the other takes over within about 15 seconds.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-scheduler
+  namespace: gpu-scheduler
+  labels:
+    app: gpu-scheduler
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: gpu-scheduler
+  template:
+    metadata:
+      labels:
+        app: gpu-scheduler
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+    spec:
+      serviceAccountName: gpu-scheduler
+      # The scheduler itself runs on the default scheduler; it has no GPUs to ask for.
+      containers:
+        - name: scheduler
+          image: gpu-scheduler:dev # built by make docker-build, loaded by make kind-load
+          imagePullPolicy: IfNotPresent
+          args: ["--scheduler-name=gpu-scheduler", "--metrics-addr=:8080"]
+          env:
+            - name: POD_NAMESPACE # where the leader Lease lives
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          ports:
+            - name: metrics
+              containerPort: 8080
+          # Restart a leader whose scheduling loop has stalled (see /healthz).
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532 # the image's non-root user
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

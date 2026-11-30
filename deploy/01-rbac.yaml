@@ -1,0 +1,77 @@
+# What gpu-scheduler may do in the cluster, and nothing more. Each rule says why.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gpu-scheduler
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gpu-scheduler
+  namespace: gpu-scheduler
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpu-scheduler
+rules:
+  # See the machines: their GPUs, racks and whether they accept pods.
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  # See every pod (all of them use resources), and save the starvation tally as
+  # an annotation on waiting pods.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch, patch]
+  # Place a pod on a machine, as any scheduler does.
+  - apiGroups: [""]
+    resources: [pods/binding]
+    verbs: [create]
+  # Stop pods for preemption and reclaim, through the eviction API so disruption
+  # budgets and grace periods are respected.
+  - apiGroups: [""]
+    resources: [pods/eviction]
+    verbs: [create]
+  # Explain decisions in kubectl describe pod.
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gpu-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gpu-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: gpu-scheduler
+    namespace: gpu-scheduler
+---
+# The leader Lease lives in the scheduler's own namespace; it needs nothing more there.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gpu-scheduler-leader
+  namespace: gpu-scheduler
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gpu-scheduler-leader
+  namespace: gpu-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gpu-scheduler-leader
+subjects:
+  - kind: ServiceAccount
+    name: gpu-scheduler
+    namespace: gpu-scheduler
