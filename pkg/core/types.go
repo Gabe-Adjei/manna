@@ -60,6 +60,10 @@ type Task struct {
 	Created int64 `json:"created"`
 	// Seq breaks ties between tasks created at the same time, in creation order.
 	Seq int64 `json:"seq"`
+	// Leaving marks a placed pod that is shutting down (say, after an eviction). It
+	// still holds its resources until it is gone, but it is never chosen as a victim
+	// again, and preemption counts its resources as about to be free.
+	Leaving bool `json:"leaving,omitempty"`
 }
 
 // Job is a group of tasks that only does useful work when MinMember of them run.

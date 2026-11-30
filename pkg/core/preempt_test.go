@@ -247,3 +247,24 @@ func TestReclaimNeverPushesATeamBelowItsShare(t *testing.T) {
 		t.Error("evicting 16 of team-b's 24 (share 16) must be refused")
 	}
 }
+
+// The urgent story, one cycle after the eviction on a real cluster: batch-a's pods
+// are still shutting down. The urgent gang must wait for them, not evict batch-b too.
+func TestWaitsForEvictedPodsInsteadOfEvictingMore(t *testing.T) {
+	s := NewSnapshot(rackedNodes())
+	runJob(t, s, "batch-a", 0, 0, map[string]int64{"n1": 8, "n2": 8})
+	runJob(t, s, "batch-b", 0, 1, map[string]int64{"n3": 8, "n4": 8})
+	for _, n := range []string{"n1", "n2"} {
+		for _, tk := range s.Node(n).Tasks() {
+			tk.Leaving = true // evicted last cycle, still terminating
+		}
+	}
+	g, jobs := teamGang("urgent", "", 2, 8, 100)
+	d := NewScheduler().Schedule(s, g.Tasks, jobs)
+	if len(d.Evictions) != 0 || len(d.Bindings) != 0 {
+		t.Errorf("evictions %v, bindings %v; want neither while batch-a is still leaving", d.Evictions, d.Bindings)
+	}
+	if r := d.Pending["urgent-0"]; !strings.Contains(r, "Waiting for evicted pods to finish shutting down") {
+		t.Errorf("reason = %q", r)
+	}
+}

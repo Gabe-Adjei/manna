@@ -1,0 +1,96 @@
+# Two low-priority batch training jobs (2 pods x 8 GPUs each) that together fill a
+# 32-GPU cluster. With examples/urgent-job.yaml this shows gang-aware preemption:
+# gpu-scheduler evicts one whole batch job, never half of one.
+#
+#   kubectl apply -f examples/batch-lowprio.yaml
+#   kubectl apply -f examples/urgent-job.yaml
+#   kubectl get pods -A -o wide -w
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: gpu-batch-low
+value: 10
+description: Background training that may be preempted by more urgent work.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: gpu-urgent
+value: 1000
+description: Urgent work that may preempt background training.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-b
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: batch-a
+  namespace: team-b
+spec:
+  completions: 2
+  parallelism: 2
+  completionMode: Indexed
+  backoffLimit: 0
+  # An evicted pod is recreated instead of failing the job: the job resumes from
+  # its last checkpoint, like a real training job.
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+  template:
+    metadata:
+      labels:
+        gpu-scheduler.io/gang-name: batch-a
+      annotations:
+        gpu-scheduler.io/gang-min-members: "2"
+    spec:
+      schedulerName: gpu-scheduler
+      priorityClassName: gpu-batch-low
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 5 # time to write a checkpoint when evicted
+      containers:
+        - name: worker
+          image: busybox:1.36
+          # Exit with an error when told to stop, so an eviction counts as a disruption.
+          command: ["sh", "-c", "trap 'echo checkpoint saved; exit 143' TERM; sleep 600 & wait"]
+          resources:
+            limits:
+              nvidia.com/gpu: 8
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: batch-b
+  namespace: team-b
+spec:
+  completions: 2
+  parallelism: 2
+  completionMode: Indexed
+  backoffLimit: 0
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+  template:
+    metadata:
+      labels:
+        gpu-scheduler.io/gang-name: batch-b
+      annotations:
+        gpu-scheduler.io/gang-min-members: "2"
+    spec:
+      schedulerName: gpu-scheduler
+      priorityClassName: gpu-batch-low
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command: ["sh", "-c", "trap 'echo checkpoint saved; exit 143' TERM; sleep 600 & wait"]
+          resources:
+            limits:
+              nvidia.com/gpu: 8

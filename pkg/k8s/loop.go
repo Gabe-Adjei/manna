@@ -11,6 +11,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/record"
@@ -37,8 +39,7 @@ type Runner struct {
 
 // Result summarizes one cycle, for logs and tests.
 type Result struct {
-	Waiting, Bound, Failed int
-	Evictions              []string // decided but not yet carried out (step 4)
+	Waiting, Bound, Failed, Evicted int
 }
 
 // Run calls Cycle every interval until ctx is done.
@@ -52,8 +53,8 @@ func (r *Runner) Run(ctx context.Context, interval time.Duration) {
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			r.Log.Error("cycle failed", "err", err)
-		} else if res.Bound > 0 || res.Failed > 0 || len(res.Evictions) > 0 {
-			r.Log.Info("cycle", "waiting", res.Waiting, "bound", res.Bound, "failed", res.Failed, "evictions", len(res.Evictions))
+		} else if res.Bound > 0 || res.Failed > 0 || res.Evicted > 0 {
+			r.Log.Info("cycle", "waiting", res.Waiting, "bound", res.Bound, "evicted", res.Evicted, "failed", res.Failed)
 		}
 		select {
 		case <-ctx.Done():
@@ -63,8 +64,10 @@ func (r *Runner) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Cycle reads the cluster, asks the policy what to do, and binds the pods it placed.
-// A waiting pod gets an event when its reason changes.
+// Cycle reads the cluster, asks the policy what to do, evicts the pods it chose to
+// stop and binds the pods it placed. A waiting pod gets an event when its reason
+// changes. Evictions come first: their pods take a while to shut down, and the
+// gang they make room for is placed in a later cycle, once they have gone.
 func (r *Runner) Cycle(ctx context.Context) (Result, error) {
 	var res Result
 	nodes, pods, err := List(ctx, r.Client)
@@ -92,6 +95,18 @@ func (r *Runner) Cycle(ctx context.Context) (Result, error) {
 	}
 
 	d := r.Policy.Schedule(snap, work.Pending, work.Jobs)
+	for _, id := range d.Evictions {
+		p := byKey[id]
+		if err := r.evict(ctx, p); err != nil {
+			res.Failed++
+			r.Log.Error("evict failed", "pod", id, "err", err)
+			continue
+		}
+		res.Evicted++
+		r.Recorder.Eventf(p, corev1.EventTypeNormal, "Preempted",
+			"Evicted by %s to make room for higher-priority work or a team owed its share; "+
+				"the job is placed again when there is room", r.SchedulerName)
+	}
 	for _, b := range d.Bindings {
 		p := byKey[b.TaskID]
 		if err := r.bind(ctx, p, b.Node); err != nil {
@@ -107,11 +122,23 @@ func (r *Runner) Cycle(ctx context.Context) (Result, error) {
 	for id, reason := range d.Pending {
 		r.explain(byKey[id], reason)
 	}
-	if len(d.Evictions) > 0 {
-		res.Evictions = d.Evictions
-		r.Log.Warn("evictions decided but not carried out yet", "pods", d.Evictions)
-	}
 	return res, nil
+}
+
+// evict asks Kubernetes to stop pod p through the eviction API, which respects pod
+// disruption budgets and gives the pod its grace period to shut down (and save a
+// checkpoint). A pod already gone is not an error.
+func (r *Runner) evict(ctx context.Context, p *corev1.Pod) error {
+	if p == nil {
+		return nil
+	}
+	err := r.Client.PolicyV1().Evictions(p.Namespace).Evict(ctx, &policyv1.Eviction{
+		ObjectMeta: metav1.ObjectMeta{Namespace: p.Namespace, Name: p.Name},
+	})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // bind places pod p on node through the Kubernetes binding API, as any scheduler does.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -113,5 +114,60 @@ func TestCycleWaitsForAnIncompleteGang(t *testing.T) {
 	}
 	if ev := drain(rec); len(ev) != 1 || !strings.Contains(ev[0], "has 1 of its 2 pods") {
 		t.Errorf("events = %v", ev)
+	}
+}
+
+// evictions lists the pods the fake client was asked to evict.
+func evictions(c *fake.Clientset) []string {
+	var out []string
+	for _, a := range c.Actions() {
+		if ca, ok := a.(k8stesting.CreateAction); ok && a.GetSubresource() == "eviction" {
+			out = append(out, ca.GetObject().(*policyv1.Eviction).Name)
+		}
+	}
+	return out
+}
+
+// bound is a running pod of the given gang and priority on node.
+func bound(name, gang, node string, prio int32) *corev1.Pod {
+	p := ours(name, gang, "", 0)
+	p.Spec.NodeName = node
+	p.Status.Phase = corev1.PodRunning
+	p.Spec.Priority = &prio
+	return p
+}
+
+// The urgent story on a (fake) cluster: two low-priority 2x8 jobs fill it and an
+// urgent 2x8 job arrives. One whole batch job is evicted through the eviction API,
+// with a Preempted event on each of its pods; nothing is bound yet.
+func TestCycleEvictsAWholeJobForAnUrgentOne(t *testing.T) {
+	urgent0, urgent1 := ours("u-0", "u", "2", 10), ours("u-1", "u", "2", 10)
+	prio := int32(100)
+	urgent0.Spec.Priority, urgent1.Spec.Priority = &prio, &prio
+	r, c, rec := runner(
+		dgxNode("w1", "rack-a"), dgxNode("w2", "rack-a"), dgxNode("w3", "rack-b"), dgxNode("w4", "rack-b"),
+		bound("a-0", "a", "w1", 0), bound("a-1", "a", "w2", 0),
+		bound("b-0", "b", "w3", 0), bound("b-1", "b", "w4", 0),
+		urgent0, urgent1,
+	)
+	res, err := r.Cycle(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := evictions(c)
+	if res.Evicted != 2 || len(got) != 2 || got[0][:2] != got[1][:2] {
+		t.Fatalf("result %+v, evictions %v; want both pods of one batch job", res, got)
+	}
+	if len(bindings(c)) != 0 {
+		t.Errorf("bindings %v; the urgent job should wait for the victims to leave", bindings(c))
+	}
+	preempted := 0
+	for _, e := range drain(rec) {
+		if strings.Contains(e, "Preempted") {
+			preempted++
+		}
+	}
+	if preempted != 2 {
+		t.Errorf("%d Preempted events, want 2", preempted)
 	}
 }

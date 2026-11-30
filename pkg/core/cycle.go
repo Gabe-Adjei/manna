@@ -239,8 +239,24 @@ func (sc *Scheduler) preempt(s *Snapshot, d *Decision, waiting, started []*Gang)
 			shares = TeamShares(s, waiting, sc.FixedShares)
 			mayReclaim = g.GPUs() <= shares[g.Job.Queue].Owed()
 		}
+		// Pods already shutting down will free their GPUs soon: plan as if they were
+		// gone, and never pick them as victims again.
+		soon := withoutLeaving(s)
+		fits := func(t *Snapshot) (int, bool) {
+			_, fitted, ok, _, _ := sc.try(t.Clone(), g, nil, true)
+			return fitted, ok
+		}
+		if _, ok := fits(soon); ok {
+			if hasLeaving(s) {
+				sc.nominate(g)
+				for _, t := range g.Tasks {
+					d.Pending[t.ID] += " Waiting for evicted pods to finish shutting down; it starts once they have."
+				}
+			}
+			continue
+		}
 		var candidates []*RunningJob
-		for _, j := range RunningJobs(s) {
+		for _, j := range RunningJobs(soon) {
 			if startedJobs[j.ID] || evicted[j.ID] {
 				continue
 			}
@@ -254,11 +270,7 @@ func (sc *Scheduler) preempt(s *Snapshot, d *Decision, waiting, started []*Gang)
 		if len(candidates) == 0 {
 			continue
 		}
-		fits := func(t *Snapshot) (int, bool) {
-			_, fitted, ok, _, _ := sc.try(t.Clone(), g, nil, true)
-			return fitted, ok
-		}
-		victims, ok := ChooseVictims(s, candidates, fits, sc.VictimOrder)
+		victims, ok := ChooseVictims(soon, candidates, fits, sc.VictimOrder)
 		if !ok || len(victims) == 0 {
 			continue
 		}
@@ -280,10 +292,7 @@ func (sc *Scheduler) preempt(s *Snapshot, d *Decision, waiting, started []*Gang)
 			}
 		}
 		sc.try(s, g, nil, true) // reserve its space for the rest of this cycle
-		if sc.nominated == nil {
-			sc.nominated = map[string]bool{}
-		}
-		sc.nominated[g.Job.ID] = true
+		sc.nominate(g)
 		slices.Sort(names)
 		why := "Preempting lower-priority"
 		if len(reclaimed) > 0 {
@@ -293,6 +302,42 @@ func (sc *Scheduler) preempt(s *Snapshot, d *Decision, waiting, started []*Gang)
 			d.Pending[t.ID] += fmt.Sprintf(" %s %s; it starts next step, once they have left.", why, strings.Join(names, ", "))
 		}
 	}
+}
+
+// nominate marks g to be tried first next cycle.
+func (sc *Scheduler) nominate(g *Gang) {
+	if sc.nominated == nil {
+		sc.nominated = map[string]bool{}
+	}
+	sc.nominated[g.Job.ID] = true
+}
+
+// withoutLeaving returns s, or a copy of s without the pods that are shutting down.
+func withoutLeaving(s *Snapshot) *Snapshot {
+	if !hasLeaving(s) {
+		return s
+	}
+	c := s.Clone()
+	for _, n := range s.Nodes {
+		for _, t := range n.Tasks() {
+			if t.Leaving {
+				_ = c.Remove(t.ID)
+			}
+		}
+	}
+	return c
+}
+
+// hasLeaving reports whether any pod in s is shutting down.
+func hasLeaving(s *Snapshot) bool {
+	for _, n := range s.Nodes {
+		for _, t := range n.Tasks() {
+			if t.Leaving {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // keepsShares reports whether evicting victims leaves every team at or above its

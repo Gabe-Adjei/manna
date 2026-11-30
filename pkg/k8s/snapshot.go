@@ -70,7 +70,8 @@ func PodRequest(p *corev1.Pod) core.Resources {
 
 // TaskFrom translates a pod. Its job is the gang named by the gang label, or the pod
 // alone; its team is its namespace. seq breaks ties between pods created in the
-// same second.
+// same second. A pod being deleted is marked Leaving: it still holds its node's
+// resources until it is gone.
 func TaskFrom(p *corev1.Pod, seq int64) *core.Task {
 	var prio int32
 	if p.Spec.Priority != nil {
@@ -85,6 +86,7 @@ func TaskFrom(p *corev1.Pod, seq int64) *core.Task {
 		NodeSelector: p.Spec.NodeSelector,
 		Created:      p.CreationTimestamp.Unix(),
 		Seq:          seq,
+		Leaving:      p.DeletionTimestamp != nil,
 	}
 }
 
