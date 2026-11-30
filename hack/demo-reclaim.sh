@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Demo 4, reclaim: team B borrows the whole cluster while team A is idle. When team A
-# submits a job, gpu-scheduler evicts exactly enough of team B's jobs to give team A
+# submits a job, Manna evicts exactly enough of team B's jobs to give team A
 # its half, and team B's evicted jobs come back as waiting jobs.
 source "$(dirname "$0")/demo-lib.sh"
 TEAM_A=demo-team-a
@@ -33,7 +33,7 @@ spec:
       labels:
         demo-job: $1
     spec:
-      schedulerName: gpu-scheduler
+      schedulerName: manna
       restartPolicy: Never
       terminationGracePeriodSeconds: 1
       containers:

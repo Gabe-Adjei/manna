@@ -15,21 +15,21 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
+	"github.com/gabeadjei/manna/pkg/core"
 )
 
 // Labels and resource names the scheduler reads. hack/fake-gpus.sh sets the node
 // labels on the kind cluster; on real GPU nodes they come from your node setup.
 const (
 	GPUResource      corev1.ResourceName = "nvidia.com/gpu"
-	RackLabel                            = "topology.gpu-scheduler.io/rack"
-	NVLinkLabel                          = "topology.gpu-scheduler.io/nvlink-domain"
-	GPUModelLabel                        = "node.gpu-scheduler.io/gpu-model"
-	GangLabel                            = "gpu-scheduler.io/gang-name"
-	GangMinMemberAnn                     = "gpu-scheduler.io/gang-min-members"
+	RackLabel                            = "topology.manna.io/rack"
+	NVLinkLabel                          = "topology.manna.io/nvlink-domain"
+	GPUModelLabel                        = "node.manna.io/gpu-model"
+	GangLabel                            = "manna.io/gang-name"
+	GangMinMemberAnn                     = "manna.io/gang-min-members"
 	// SkippedAnn on a waiting pod saves its gang's starvation tally, so it survives
 	// a scheduler restart or a change of leader.
-	SkippedAnn = "gpu-scheduler.io/skipped-gpus"
+	SkippedAnn = "manna.io/skipped-gpus"
 )
 
 // NodeFrom translates a Kubernetes node. Its capacity is what pods may use

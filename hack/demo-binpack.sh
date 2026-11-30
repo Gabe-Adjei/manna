@@ -23,9 +23,9 @@ gpus_per_machine() {
   done
 }
 
-step "1. Twelve 1-GPU inference jobs through gpu-scheduler"
+step "1. Twelve 1-GPU inference jobs through Manna"
 fresh_namespace
-run_inference gpu-scheduler
+run_inference manna
 gpus_per_machine
 used=$(gpus_per_machine | grep -vc ' 0/8')
 [[ "$used" == 2 ]] || fail "expected the jobs on 2 machines, they are on $used"

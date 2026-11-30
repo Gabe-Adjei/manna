@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Demo 1, gang scheduling: a 4 x 8-GPU training job only starts when all 4 pods fit.
-# gpu-scheduler keeps it waiting whole while only 24 GPUs are free, then starts all
+# Manna keeps it waiting whole while only 24 GPUs are free, then starts all
 # 4 pods at once. The default scheduler, given the same job, places 3 and leaves
 # them holding 24 GPUs that do nothing.
 source "$(dirname "$0")/demo-lib.sh"
@@ -14,11 +14,11 @@ gang_job blocker 1 8 | k apply -f - >/dev/null
 wait_for_phase demo-job=blocker Running 1
 show_pods demo-job=blocker
 
-step "2. Submit a 32-GPU training job (4 pods x 8 GPUs) to gpu-scheduler"
+step "2. Submit a 32-GPU training job (4 pods x 8 GPUs) to Manna"
 gang_job train 4 8 | k apply -f - >/dev/null
 sleep 4
 show_pods demo-job=train
-[[ "$(count_pods demo-job=train Running)" == 0 ]] || fail "gpu-scheduler placed part of the job"
+[[ "$(count_pods demo-job=train Running)" == 0 ]] || fail "Manna placed part of the job"
 pass "no pod placed: the job waits whole, holding no GPUs"
 reason=$(k -n "$NS" get events --field-selector reason=FailedScheduling -o jsonpath='{.items[0].message}')
 say "kubectl describe pod says: $reason"

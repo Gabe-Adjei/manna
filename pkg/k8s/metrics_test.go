@@ -34,10 +34,10 @@ func TestMetricsCountACycle(t *testing.T) {
 	r.Run(ctx, time.Hour) // one cycle, then stop
 	_, body := get(t, m.Handler(), "/metrics")
 	for _, want := range []string{
-		"gpu_scheduler_cycles_total 1\n",
-		"gpu_scheduler_pods_bound_total 2\n",
-		"gpu_scheduler_is_leader 1\n",
-		"# TYPE gpu_scheduler_pods_waiting gauge\n",
+		"manna_cycles_total 1\n",
+		"manna_pods_bound_total 2\n",
+		"manna_is_leader 1\n",
+		"# TYPE manna_pods_waiting gauge\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics lacks %q:\n%s", want, body)

@@ -29,7 +29,7 @@ func Connect(kubeconfig, kubeContext string) (kubernetes.Interface, error) {
 			return nil, fmt.Errorf("no in-cluster config and no usable kubeconfig: %w", err)
 		}
 	}
-	cfg.UserAgent = "gpu-scheduler"
+	cfg.UserAgent = "manna"
 	return kubernetes.NewForConfig(cfg)
 }
 

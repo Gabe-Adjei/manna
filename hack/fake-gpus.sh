@@ -20,9 +20,9 @@ for n in $workers; do
     -p "[{\"op\":\"add\",\"path\":\"/status/capacity/nvidia.com~1gpu\",\"value\":\"$GPUS_PER_NODE\"}]" >/dev/null
   # Topology labels the scheduler reads: rack, NVLink domain (one per machine) and GPU model.
   $K label node "$node" --overwrite \
-    "topology.gpu-scheduler.io/rack=$rack" \
-    "topology.gpu-scheduler.io/nvlink-domain=$node" \
-    "node.gpu-scheduler.io/gpu-model=$GPU_MODEL" >/dev/null
+    "topology.manna.io/rack=$rack" \
+    "topology.manna.io/nvlink-domain=$node" \
+    "node.manna.io/gpu-model=$GPU_MODEL" >/dev/null
   echo "$node: $GPUS_PER_NODE GPUs, $rack"
   i=$((i + 1))
 done

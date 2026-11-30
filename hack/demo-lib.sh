@@ -46,7 +46,7 @@ wait_for_phase() {
 # show_pods SELECTOR lists matching pods with their machine and rack.
 show_pods() {
   local racks
-  racks=$(k get nodes -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.labels.topology\.gpu-scheduler\.io/rack}{"\n"}{end}')
+  racks=$(k get nodes -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.labels.topology\.manna\.io/rack}{"\n"}{end}')
   k -n "$NS" get pods -l "$1" -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase} {.spec.nodeName}{"\n"}{end}' |
     while read -r pod phase node; do
       rack=$(grep "^${node:-none}=" <<<"$racks" | cut -d= -f2 || true) # a waiting pod has no machine
@@ -60,14 +60,14 @@ machines_of() { k -n "$NS" get pods -l "$1" -o jsonpath='{range .items[*]}{.spec
 # racks_of SELECTOR prints the distinct racks running matching pods.
 racks_of() {
   machines_of "$1" | while read -r n; do
-    k get node "$n" -o jsonpath='{.metadata.labels.topology\.gpu-scheduler\.io/rack}{"\n"}'
+    k get node "$n" -o jsonpath='{.metadata.labels.topology\.manna\.io/rack}{"\n"}'
   done | sort -u
 }
 
 # gang_job NAME PODS GPUS [SCHEDULER] [EXTRA_SPEC] prints a Job manifest: PODS pods
 # of GPUS GPUs each, one gang, that sleep until deleted.
 gang_job() {
-  local name=$1 pods=$2 gpus=$3 scheduler=${4:-gpu-scheduler} extra=${5:-}
+  local name=$1 pods=$2 gpus=$3 scheduler=${4:-manna} extra=${5:-}
   cat <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -83,9 +83,9 @@ spec:
     metadata:
       labels:
         demo-job: $name
-        gpu-scheduler.io/gang-name: $name
+        manna.io/gang-name: $name
       annotations:
-        gpu-scheduler.io/gang-min-members: "$pods"
+        manna.io/gang-min-members: "$pods"
     spec:
       schedulerName: $scheduler
       restartPolicy: Never
@@ -101,9 +101,9 @@ $extra
 EOF
 }
 
-# require_scheduler checks gpu-scheduler is deployed and has a leader.
+# require_scheduler checks Manna is deployed and has a leader.
 require_scheduler() {
-  if ! k -n gpu-scheduler get lease gpu-scheduler -o jsonpath='{.spec.holderIdentity}' 2>/dev/null | grep -q .; then
-    fail "gpu-scheduler is not running in the cluster; run 'make deploy' first"
+  if ! k -n manna get lease manna -o jsonpath='{.spec.holderIdentity}' 2>/dev/null | grep -q .; then
+    fail "Manna is not running in the cluster; run 'make deploy' first"
   fi
 }

@@ -1,5 +1,5 @@
 # An urgent 2-pod job (8 GPUs each). Apply it after examples/batch-lowprio.yaml has
-# filled the cluster: gpu-scheduler evicts one whole low-priority batch job to make
+# filled the cluster: Manna evicts one whole low-priority batch job to make
 # room, waits for its pods to shut down, then starts this one.
 apiVersion: v1
 kind: Namespace
@@ -19,11 +19,11 @@ spec:
   template:
     metadata:
       labels:
-        gpu-scheduler.io/gang-name: urgent
+        manna.io/gang-name: urgent
       annotations:
-        gpu-scheduler.io/gang-min-members: "2"
+        manna.io/gang-min-members: "2"
     spec:
-      schedulerName: gpu-scheduler
+      schedulerName: manna
       priorityClassName: gpu-urgent
       restartPolicy: Never
       containers:

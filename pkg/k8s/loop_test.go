@@ -19,7 +19,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/record"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
+	"github.com/gabeadjei/manna/pkg/core"
 )
 
 // runner returns a Runner over a fake cluster holding objs, and its event recorder.
@@ -27,7 +27,7 @@ func runner(objs ...runtime.Object) (*Runner, *fake.Clientset, *record.FakeRecor
 	c := fake.NewClientset(objs...)
 	rec := record.NewFakeRecorder(100)
 	return &Runner{
-		Client: c, SchedulerName: "gpu-scheduler", Policy: core.NewScheduler(), Recorder: rec,
+		Client: c, SchedulerName: "manna", Policy: core.NewScheduler(), Recorder: rec,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return time.Unix(1000, 0) },
 	}, c, rec
 }
@@ -204,7 +204,7 @@ func TestCycleSavesTheTallyOnWaitingPods(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := patches(c)
-	want := `{"metadata":{"annotations":{"gpu-scheduler.io/skipped-gpus":"1"}}}`
+	want := `{"metadata":{"annotations":{"manna.io/skipped-gpus":"1"}}}`
 	if len(got) != 2 || !strings.HasSuffix(got[0], want) || !strings.HasSuffix(got[1], want) {
 		t.Errorf("patches = %v, want big-0 and big-1 annotated with a tally of 1", got)
 	}

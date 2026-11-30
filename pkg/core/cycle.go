@@ -1,6 +1,6 @@
 package core
 
-// gpu-scheduler's scheduling cycle: order the waiting gangs, place each one whole,
+// Manna's scheduling cycle: order the waiting gangs, place each one whole,
 // protect a gang that keeps being overtaken, and choose machines by bin-packing.
 
 import (
@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Scheduler is gpu-scheduler's policy. Features land one at a time (docs/PLAN.md, Phase 4):
+// Scheduler is Manna's policy. Features land one at a time (docs/PLAN.md, Phase 4):
 //
 //   - Gang scheduling (done): a job's pods are placed all together or not at all,
 //     so no GPU is ever held by a job that cannot run. A gang that does not fit
@@ -119,11 +119,11 @@ const (
 	TriggerNewerRunning
 )
 
-// NewScheduler returns gpu-scheduler's policy.
+// NewScheduler returns Manna's policy.
 func NewScheduler() *Scheduler { return &Scheduler{} }
 
 // Name implements Policy.
-func (*Scheduler) Name() string { return "gpu-scheduler" }
+func (*Scheduler) Name() string { return "manna" }
 
 // Schedule implements Policy.
 func (sc *Scheduler) Schedule(snap *Snapshot, pending []*Task, jobs map[string]*Job) Decision {

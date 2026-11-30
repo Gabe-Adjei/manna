@@ -74,14 +74,14 @@ func (m *Metrics) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 		name, kind, help string
 		value            float64
 	}{
-		{"gpu_scheduler_cycles_total", "counter", "Scheduling cycles run.", float64(m.cycles.Load())},
-		{"gpu_scheduler_cycle_errors_total", "counter", "Cycles that failed, e.g. the cluster could not be read.", float64(m.cycleErrors.Load())},
-		{"gpu_scheduler_pods_bound_total", "counter", "Pods placed on a node.", float64(m.bound.Load())},
-		{"gpu_scheduler_pods_evicted_total", "counter", "Pods evicted by preemption or reclaim.", float64(m.evicted.Load())},
-		{"gpu_scheduler_failures_total", "counter", "Binds or evictions that failed.", float64(m.failures.Load())},
-		{"gpu_scheduler_pods_waiting", "gauge", "Pods waiting for this scheduler after the last cycle.", float64(m.waiting.Load())},
-		{"gpu_scheduler_last_cycle_seconds", "gauge", "How long the last cycle took.", float64(m.lastCycleMicros.Load()) / 1e6},
-		{"gpu_scheduler_is_leader", "gauge", "1 if this copy holds the leader Lease and schedules.", float64(leader)},
+		{"manna_cycles_total", "counter", "Scheduling cycles run.", float64(m.cycles.Load())},
+		{"manna_cycle_errors_total", "counter", "Cycles that failed, e.g. the cluster could not be read.", float64(m.cycleErrors.Load())},
+		{"manna_pods_bound_total", "counter", "Pods placed on a node.", float64(m.bound.Load())},
+		{"manna_pods_evicted_total", "counter", "Pods evicted by preemption or reclaim.", float64(m.evicted.Load())},
+		{"manna_failures_total", "counter", "Binds or evictions that failed.", float64(m.failures.Load())},
+		{"manna_pods_waiting", "gauge", "Pods waiting for this scheduler after the last cycle.", float64(m.waiting.Load())},
+		{"manna_last_cycle_seconds", "gauge", "How long the last cycle took.", float64(m.lastCycleMicros.Load()) / 1e6},
+		{"manna_is_leader", "gauge", "1 if this copy holds the leader Lease and schedules.", float64(leader)},
 	} {
 		fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s %s\n%s %g\n", x.name, x.help, x.name, x.kind, x.name, x.value)
 	}

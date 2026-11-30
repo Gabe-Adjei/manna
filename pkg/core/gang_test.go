@@ -1,6 +1,6 @@
 package core
 
-// Tests for gpu-scheduler written as small stories: all-or-nothing placement,
+// Tests for Manna written as small stories: all-or-nothing placement,
 // backfill, ordering, starvation protection, holding machines and bin-packing.
 
 import (

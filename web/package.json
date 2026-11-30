@@ -1,5 +1,5 @@
 {
-  "name": "gpu-scheduler-web",
+  "name": "manna-web",
   "private": true,
   "type": "module",
   "scripts": {

@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
+	"github.com/gabeadjei/manna/pkg/sim"
 )
 
 // The work that arrives should match the requested load: GPU-ticks asked for,

@@ -24,7 +24,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
+	"github.com/gabeadjei/manna/pkg/core"
 )
 
 // JobSpec describes a job in a workload.

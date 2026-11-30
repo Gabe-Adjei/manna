@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
-	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
+	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/gabeadjei/manna/pkg/sim"
 )
 
 // cluster is an empty 2-rack, 4-node, 32-GPU cluster.
@@ -141,7 +141,7 @@ func TestSelectorMismatchIsNotPreempted(t *testing.T) {
 	s := core.NewSnapshot(sim.DGXCluster(1, 1))
 	_ = s.Assign(pod("running", 8, 0, 0), "dgx-a1")
 	p := pod("p", 8, 100, 1)
-	p.NodeSelector = map[string]string{"node.gpu-scheduler.io/gpu-model": "B200"}
+	p.NodeSelector = map[string]string{"node.manna.io/gpu-model": "B200"}
 	d := NewKubeDefault(1).Schedule(s, []*core.Task{p}, nil)
 	if len(d.Evictions) != 0 {
 		t.Errorf("evicted %v for a pod that can never fit", d.Evictions)

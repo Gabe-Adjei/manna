@@ -9,7 +9,7 @@ import (
 	"math/rand/v2"
 	"slices"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
+	"github.com/gabeadjei/manna/pkg/core"
 )
 
 // DGX H100 node shape: 8 GPUs, 2x56-core CPUs, 2 TB RAM.
@@ -33,7 +33,7 @@ func DGXCluster(racks, nodesPerRack int) []*core.Node {
 			name := fmt.Sprintf("dgx-%c%d", 'a'+r, i+1)
 			nodes = append(nodes, &core.Node{
 				Name: name, Rack: rack, NVLinkDomain: name, GPUModel: "H100-SXM",
-				Labels:   map[string]string{"topology.gpu-scheduler.io/rack": rack, "node.gpu-scheduler.io/gpu-model": "H100-SXM"},
+				Labels:   map[string]string{"topology.manna.io/rack": rack, "node.manna.io/gpu-model": "H100-SXM"},
 				Capacity: core.Resources{GPU: GPUsPerNode, MilliCPU: nodeCPU, MemoryMB: nodeMemMB},
 			})
 		}

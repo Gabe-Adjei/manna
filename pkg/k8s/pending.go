@@ -9,7 +9,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
+	"github.com/gabeadjei/manna/pkg/core"
 )
 
 // Work is what the scheduler has to do this cycle.

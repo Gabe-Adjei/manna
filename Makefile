@@ -2,7 +2,7 @@
 
 # Settings you can override, e.g. `make kind-up CLUSTER=test`.
 CLUSTER   ?= gpu-sched
-IMG       ?= gpu-scheduler:dev
+IMG       ?= manna:dev
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS   := -s -w -X main.version=$(VERSION)
 TRIALS    ?= 5
@@ -55,8 +55,8 @@ kind-load: docker-build
 # Build the scheduler image, load it into the kind cluster and (re)deploy it there.
 deploy: kind-load
 	kubectl --context kind-$(CLUSTER) apply -f deploy/
-	kubectl --context kind-$(CLUSTER) -n gpu-scheduler rollout restart deployment/gpu-scheduler
-	kubectl --context kind-$(CLUSTER) -n gpu-scheduler rollout status deployment/gpu-scheduler --timeout=120s
+	kubectl --context kind-$(CLUSTER) -n manna rollout restart deployment/manna
+	kubectl --context kind-$(CLUSTER) -n manna rollout status deployment/manna --timeout=120s
 
 # Run the four interview demos against the scheduler deployed in kind. Each narrates,
 # checks the result (failing loudly if wrong) and cleans up after itself.
@@ -78,7 +78,7 @@ undeploy:
 # Show each node with its GPU count, rack and GPU model.
 gpus:
 	@kubectl --context kind-$(CLUSTER) get nodes \
-	  -o custom-columns='NODE:.metadata.name,GPUS:.status.allocatable.nvidia\.com/gpu,RACK:.metadata.labels.topology\.gpu-scheduler\.io/rack,MODEL:.metadata.labels.node\.gpu-scheduler\.io/gpu-model'
+	  -o custom-columns='NODE:.metadata.name,GPUS:.status.allocatable.nvidia\.com/gpu,RACK:.metadata.labels.topology\.manna\.io/rack,MODEL:.metadata.labels.node\.manna\.io/gpu-model'
 
 # Browser build: the simulator compiled to WebAssembly, served by the Vite dashboard.
 wasm:

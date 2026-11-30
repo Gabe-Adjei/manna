@@ -1,4 +1,4 @@
-// Package baseline models the default kube-scheduler so gpu-scheduler can be
+// Package baseline models the default kube-scheduler so Manna can be
 // compared against what Kubernetes actually does today, not a strawman.
 //
 // Modeled from the default scheduler profile:
@@ -23,7 +23,7 @@ import (
 	"math/rand/v2"
 	"slices"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
+	"github.com/gabeadjei/manna/pkg/core"
 )
 
 const (

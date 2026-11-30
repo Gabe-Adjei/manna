@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"syscall/js"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/baseline"
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
-	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
+	"github.com/gabeadjei/manna/pkg/baseline"
+	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/gabeadjei/manna/pkg/sim"
 )
 
 // policyInfo describes a scheduler to the dashboard: its id, display title, and
@@ -27,7 +27,7 @@ type policyInfo struct {
 // policies are the schedulers the dashboard can choose from.
 var policies = []policyInfo{
 	{Name: "kube-default", Title: "Default kube-scheduler", Available: true},
-	{Name: "gpu-scheduler", Title: "gpu-scheduler", Available: true},
+	{Name: "manna", Title: "manna", Available: true},
 }
 
 // newPolicy creates the named scheduler. seed only affects the default scheduler,
@@ -36,7 +36,7 @@ func newPolicy(name string, seed uint64) (core.Policy, error) {
 	switch name {
 	case "kube-default":
 		return baseline.NewKubeDefault(seed), nil
-	case "gpu-scheduler":
+	case "manna":
 		return core.NewScheduler(), nil
 	}
 	return nil, fmt.Errorf("policy %q is not available yet", name)

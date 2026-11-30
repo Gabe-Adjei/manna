@@ -1,32 +1,32 @@
-# Two copies of gpu-scheduler. Leader election makes only one of them schedule; if
+# Two copies of Manna. Leader election makes only one of them schedule; if
 # it dies, the other takes over within about 15 seconds.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: gpu-scheduler
-  namespace: gpu-scheduler
+  name: manna
+  namespace: manna
   labels:
-    app: gpu-scheduler
+    app: manna
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app: gpu-scheduler
+      app: manna
   template:
     metadata:
       labels:
-        app: gpu-scheduler
+        app: manna
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8080"
     spec:
-      serviceAccountName: gpu-scheduler
+      serviceAccountName: manna
       # The scheduler itself runs on the default scheduler; it has no GPUs to ask for.
       containers:
         - name: scheduler
-          image: gpu-scheduler:dev # built by make docker-build, loaded by make kind-load
+          image: manna:dev # built by make docker-build, loaded by make kind-load
           imagePullPolicy: IfNotPresent
-          args: ["--scheduler-name=gpu-scheduler", "--metrics-addr=:8080"]
+          args: ["--scheduler-name=manna", "--metrics-addr=:8080"]
           env:
             - name: POD_NAMESPACE # where the leader Lease lives
               valueFrom:

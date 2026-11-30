@@ -1,6 +1,6 @@
 # Two low-priority batch training jobs (2 pods x 8 GPUs each) that together fill a
 # 32-GPU cluster. With examples/urgent-job.yaml this shows gang-aware preemption:
-# gpu-scheduler evicts one whole batch job, never half of one.
+# Manna evicts one whole batch job, never half of one.
 #
 #   kubectl apply -f examples/batch-lowprio.yaml
 #   kubectl apply -f examples/urgent-job.yaml
@@ -44,11 +44,11 @@ spec:
   template:
     metadata:
       labels:
-        gpu-scheduler.io/gang-name: batch-a
+        manna.io/gang-name: batch-a
       annotations:
-        gpu-scheduler.io/gang-min-members: "2"
+        manna.io/gang-min-members: "2"
     spec:
-      schedulerName: gpu-scheduler
+      schedulerName: manna
       priorityClassName: gpu-batch-low
       restartPolicy: Never
       terminationGracePeriodSeconds: 5 # time to write a checkpoint when evicted
@@ -79,11 +79,11 @@ spec:
   template:
     metadata:
       labels:
-        gpu-scheduler.io/gang-name: batch-b
+        manna.io/gang-name: batch-b
       annotations:
-        gpu-scheduler.io/gang-min-members: "2"
+        manna.io/gang-min-members: "2"
     spec:
-      schedulerName: gpu-scheduler
+      schedulerName: manna
       priorityClassName: gpu-batch-low
       restartPolicy: Never
       terminationGracePeriodSeconds: 5

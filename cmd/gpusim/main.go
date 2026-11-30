@@ -1,7 +1,7 @@
 // Command gpusim replays GPU workloads through scheduling policies and prints a
 // comparison.
 //
-//	gpusim                 every scenario once, default scheduler vs gpu-scheduler
+//	gpusim                 every scenario once, default scheduler vs Manna
 //	gpusim -bench          many mixed-workload days per load level, aggregated
 //
 // Bench mode is the source of the numbers in docs/PLAN.md. It never hides a job
@@ -17,9 +17,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/baseline"
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
-	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
+	"github.com/gabeadjei/manna/pkg/baseline"
+	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/gabeadjei/manna/pkg/sim"
 )
 
 // evictionCost is the -evict-cost flag, applied to every engine newEngine builds.
@@ -30,20 +30,20 @@ var benchSeeds = []uint64{1, 7, 42, 3, 99, 5, 11, 23, 13, 17, 29, 31, 37, 41, 43
 
 // policies are the schedulers gpusim can run, by name.
 var policies = map[string]func(seed uint64) core.Policy{
-	"kube-default":               func(seed uint64) core.Policy { return baseline.NewKubeDefault(seed) },
-	"gpu-scheduler":              func(uint64) core.Policy { return core.NewScheduler() },
-	"gpu-scheduler-spread":       func(uint64) core.Policy { return &core.Scheduler{NodeChoice: core.Spread} },
-	"gpu-scheduler-norack":       func(uint64) core.Policy { return &core.Scheduler{IgnoreRacks: true} },
-	"gpu-scheduler-noteams":      func(uint64) core.Policy { return &core.Scheduler{IgnoreTeams: true} },
-	"gpu-scheduler-nopreempt":    func(uint64) core.Policy { return &core.Scheduler{NoPreemption: true} },
-	"gpu-scheduler-noreclaim":    func(uint64) core.Policy { return &core.Scheduler{NoReclaim: true} },
-	"gpu-scheduler-sizefirst":    func(uint64) core.Policy { return &core.Scheduler{VictimOrder: core.SizeFirst} },
-	"gpu-scheduler-nowait":       func(uint64) core.Policy { return &core.Scheduler{StartSplitRightAway: true} },
-	"gpu-scheduler-holdanywhere": func(uint64) core.Policy { return &core.Scheduler{HoldAnywhere: true} },
-	"gpu-scheduler-besteffort": func(uint64) core.Policy {
+	"kube-default":       func(seed uint64) core.Policy { return baseline.NewKubeDefault(seed) },
+	"manna":              func(uint64) core.Policy { return core.NewScheduler() },
+	"manna-spread":       func(uint64) core.Policy { return &core.Scheduler{NodeChoice: core.Spread} },
+	"manna-norack":       func(uint64) core.Policy { return &core.Scheduler{IgnoreRacks: true} },
+	"manna-noteams":      func(uint64) core.Policy { return &core.Scheduler{IgnoreTeams: true} },
+	"manna-nopreempt":    func(uint64) core.Policy { return &core.Scheduler{NoPreemption: true} },
+	"manna-noreclaim":    func(uint64) core.Policy { return &core.Scheduler{NoReclaim: true} },
+	"manna-sizefirst":    func(uint64) core.Policy { return &core.Scheduler{VictimOrder: core.SizeFirst} },
+	"manna-nowait":       func(uint64) core.Policy { return &core.Scheduler{StartSplitRightAway: true} },
+	"manna-holdanywhere": func(uint64) core.Policy { return &core.Scheduler{HoldAnywhere: true} },
+	"manna-besteffort": func(uint64) core.Policy {
 		return &core.Scheduler{StartSplitRightAway: true, HoldAnywhere: true}
 	},
-	"gpu-scheduler-snapshot": func(uint64) core.Policy {
+	"manna-snapshot": func(uint64) core.Policy {
 		return &core.Scheduler{Trigger: core.TriggerNewerRunning}
 	},
 }
@@ -61,7 +61,7 @@ func main() {
 	urgent := flag.Float64("urgent", 0, "share of mixed-workload jobs made urgent (high priority), bench mode")
 	low := flag.Float64("low", 0, "share of mixed-workload jobs made low priority (background), bench mode")
 	evictCost := flag.Int64("evict-cost", 0, "ticks of progress a job loses each time it is evicted")
-	names := flag.String("policies", "kube-default,gpu-scheduler", "comma-separated schedulers: "+strings.Join(policyNames(), ", "))
+	names := flag.String("policies", "kube-default,manna", "comma-separated schedulers: "+strings.Join(policyNames(), ", "))
 	flag.Parse()
 
 	pols, err := parsePolicies(*names)
@@ -265,7 +265,7 @@ func parseLoads(s string) ([]float64, error) {
 	return out, nil
 }
 
-// parsePolicies turns "kube-default,gpu-scheduler" into a list of known scheduler names.
+// parsePolicies turns "kube-default,Manna" into a list of known scheduler names.
 func parsePolicies(s string) ([]string, error) {
 	var out []string
 	for _, n := range strings.Split(s, ",") {
@@ -280,8 +280,8 @@ func parsePolicies(s string) ([]string, error) {
 
 // policyNames lists the schedulers in a fixed order for help text and errors.
 func policyNames() []string {
-	return []string{"kube-default", "gpu-scheduler", "gpu-scheduler-noteams", "gpu-scheduler-nopreempt", "gpu-scheduler-noreclaim", "gpu-scheduler-sizefirst", "gpu-scheduler-norack", "gpu-scheduler-nowait",
-		"gpu-scheduler-holdanywhere", "gpu-scheduler-besteffort", "gpu-scheduler-spread", "gpu-scheduler-snapshot"}
+	return []string{"kube-default", "manna", "manna-noteams", "manna-nopreempt", "manna-noreclaim", "manna-sizefirst", "manna-norack", "manna-nowait",
+		"manna-holdanywhere", "manna-besteffort", "manna-spread", "manna-snapshot"}
 }
 
 // fail prints an error and exits with status 1.

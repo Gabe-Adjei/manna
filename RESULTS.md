@@ -1,6 +1,6 @@
 # Results
 
-gpu-scheduler compared with the default Kubernetes scheduler on a simulated 32-GPU
+Manna compared with the default Kubernetes scheduler on a simulated 32-GPU
 cluster (4 machines × 8 H100s, 2 racks) and on a real Kubernetes cluster (kind, with
 emulated GPUs). Every number here can be reproduced with the commands in
 [Reproducing](#reproducing). Measured at commit `132c366`.
@@ -9,7 +9,7 @@ emulated GPUs). Every number here can be reproduced with the commands in
 
 - **No stranded GPUs.** The default scheduler places a training job's pods one at a time,
   so a job can hold GPUs while waiting for its last pod. On a real cluster it placed 3 of
-  a 4-pod job's pods and left 24 GPUs idle. gpu-scheduler places all of a job's pods or
+  a 4-pod job's pods and left 24 GPUs idle. Manna places all of a job's pods or
   none, and stranded nothing in every scenario and every benchmark run.
 - **Shorter waits on busy days.** On realistic mixed workloads, jobs wait **21-31% less**
   than with the default scheduler (85% load: 201 vs 290 ticks on average), with more of
@@ -46,7 +46,7 @@ emulated GPUs). Every number here can be reproduced with the commands in
 Hand-built stories, each exposing one failure of the default scheduler
 (`go run ./cmd/gpusim`).
 
-| Scenario | Default scheduler | gpu-scheduler |
+| Scenario | Default scheduler | Manna |
 |---|---|---|
 | **Deadlock**: two 3×8 jobs, pods created alternately | both half-placed forever, 32 GPUs stranded | one runs, then the other; done at tick 40 |
 | **Stranding**: a 4×8 job while one machine is busy | 3 pods hold 24 idle GPUs for ~29 ticks (696 GPU-ticks wasted); a 2×8 job behind them waits 68 | nothing held; the 2×8 job starts at once; all done 10 ticks sooner |
@@ -61,19 +61,19 @@ runs and the other strands 8 GPUs (checked on a real cluster).
 
 ## Busy days
 
-`go run ./cmd/gpusim -bench -days 16 -policies kube-default,gpu-scheduler`
+`go run ./cmd/gpusim -bench -days 16 -policies kube-default,manna`
 
 | Load | Scheduler | GPU time doing work | Avg wait | Small jobs (≤ 8 GPUs) | 32-GPU jobs | 32-GPU worst | 2-machine jobs split across racks |
 |---|---|---|---|---|---|---|---|
 | 70% | default | 69.4% | 127 | 110 | **195** | 1356 | 65% |
-| 70% | gpu-scheduler | **69.6%** | **93** | **71** | 228 | **1272** | **3%** |
+| 70% | Manna | **69.6%** | **93** | **71** | 228 | **1272** | **3%** |
 | 85% | default | 78.3% | 290 | 252 | 419 | 2159 | 72% |
-| 85% | gpu-scheduler | **80.3%** | **201** | **165** | **397** | **1937** | **5%** |
+| 85% | Manna | **80.3%** | **201** | **165** | **397** | **1937** | **5%** |
 | 95% | default | 80.6% | 462 | 402 | 654 | 2700 | 62% |
-| 95% | gpu-scheduler | **83.5%** | **366** | **311** | **619** | **2366** | **5%** |
+| 95% | Manna | **83.5%** | **366** | **311** | **619** | **2366** | **5%** |
 
 No jobs failed to run and no day got stuck under either scheduler. At 70% load the
-biggest jobs wait longer with gpu-scheduler (228 vs 195): see [Trade-offs](#trade-offs).
+biggest jobs wait longer with Manna (228 vs 195): see [Trade-offs](#trade-offs).
 
 ### When a job split across racks runs slower
 
@@ -83,9 +83,9 @@ Same days, with a job whose pods span two racks running at 80% speed
 | Load | Scheduler | GPU time doing work | Avg wait | 32-GPU jobs | 2-machine jobs split |
 |---|---|---|---|---|---|
 | 85% | default | 70.7% | 596 | 816 | 68% |
-| 85% | gpu-scheduler | **75.4%** | **376** | **645** | **5%** |
+| 85% | Manna | **75.4%** | **376** | **645** | **5%** |
 | 95% | default | 71.9% | 804 | 1093 | 66% |
-| 95% | gpu-scheduler | **76.5%** | **609** | **922** | **5%** |
+| 95% | Manna | **76.5%** | **609** | **922** | **5%** |
 
 A 4-machine job needs both racks of this cluster and pays the slowdown under either
 scheduler.
@@ -99,11 +99,11 @@ Same days with 20% of jobs urgent and 30% low priority, and every eviction costi
 | Load | Scheduler | Urgent avg | Avg wait | Low-priority avg | GPU time doing work | Work lost to evictions (GPU-ticks/day) |
 |---|---|---|---|---|---|---|
 | 85% | default | **8** | 673 | 1910 | 67.4% | 15,243 |
-| 85% | gpu-scheduler, no preemption | 50 | **243** | **544** | **76.6%** | 0 |
-| 85% | gpu-scheduler | 18 | 322 | 892 | 72.9% | 10,511 |
+| 85% | Manna, no preemption | 50 | **243** | **544** | **76.6%** | 0 |
+| 85% | Manna | 18 | 322 | 892 | 72.9% | 10,511 |
 | 95% | default | **9** | 799 | 2125 | 70.5% | 12,366 |
-| 95% | gpu-scheduler, no preemption | 54 | **363** | **866** | **79.4%** | 0 |
-| 95% | gpu-scheduler | 19 | 493 | 1386 | 75.4% | 9,118 |
+| 95% | Manna, no preemption | 54 | **363** | **866** | **79.4%** | 0 |
+| 95% | Manna | 19 | 493 | 1386 | 75.4% | 9,118 |
 
 Preemption cuts urgent waits by ~64% at the cost of ~33% longer waits for everyone else,
 because evicted jobs redo work and queue again. It only fires when users mark jobs
@@ -112,7 +112,7 @@ cost of stranding the rest of those jobs, more lost work, and the longest waits 
 
 ## On a real cluster
 
-On kind with emulated GPUs (`make kind-up deploy`), with two copies of gpu-scheduler
+On kind with emulated GPUs (`make kind-up deploy`), with two copies of Manna
 running under leader election:
 
 - **The goal test.** `kubectl apply -f examples/training-job-32gpu.yaml`: all 4 pods
@@ -178,7 +178,7 @@ go run ./cmd/gpusim                                    # scenarios
 go run ./cmd/gpusim -bench -days 16                    # busy days, 70/85/95% load
 go run ./cmd/gpusim -bench -days 16 -loads 0.85,0.95 -rack-penalty 0.2
 go run ./cmd/gpusim -bench -days 16 -loads 0.85,0.95 -urgent 0.2 -low 0.3 -evict-cost 10 \
-  -policies kube-default,gpu-scheduler-nopreempt,gpu-scheduler
+  -policies kube-default,manna-nopreempt,manna
 
 make kind-up deploy                                    # the real cluster
 kubectl apply -f examples/training-job-32gpu.yaml
@@ -188,6 +188,6 @@ make validate                                          # model vs real default s
 
 Each benchmark takes under a minute per load. Seeds are fixed, so results are identical
 from run to run. `-policies` also accepts variants with one feature switched off
-(`gpu-scheduler-spread`, `-noteams`, `-norack`, `-nopreempt`, `-noreclaim`, ...) to see
+(`manna-spread`, `-noteams`, `-norack`, `-nopreempt`, `-noreclaim`, ...) to see
 what each contributes; the design and per-feature results are in
 [docs/PLAN.md](docs/PLAN.md), sections 4.5-4.9.

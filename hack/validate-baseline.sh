@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Validate the baseline model against the real default scheduler. Each story from
 # pkg/sim/scenarios.go runs on the kind cluster with the default kube-scheduler (not
-# gpu-scheduler) and the outcome is compared with what pkg/baseline predicts.
+# Manna) and the outcome is compared with what pkg/baseline predicts.
 #
 #   TRIALS=5 ./hack/validate-baseline.sh
 #

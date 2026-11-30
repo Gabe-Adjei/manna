@@ -7,8 +7,8 @@ package sim_test
 import (
 	"testing"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/baseline"
-	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
+	"github.com/gabeadjei/manna/pkg/baseline"
+	"github.com/gabeadjei/manna/pkg/sim"
 )
 
 // scenario returns the built-in scenario with the given name, failing the test if missing.

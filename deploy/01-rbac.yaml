@@ -1,19 +1,19 @@
-# What gpu-scheduler may do in the cluster, and nothing more. Each rule says why.
+# What Manna may do in the cluster, and nothing more. Each rule says why.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: gpu-scheduler
+  name: manna
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: gpu-scheduler
-  namespace: gpu-scheduler
+  name: manna
+  namespace: manna
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: gpu-scheduler
+  name: manna
 rules:
   # See the machines: their GPUs, racks and whether they accept pods.
   - apiGroups: [""]
@@ -41,22 +41,22 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: gpu-scheduler
+  name: manna
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: gpu-scheduler
+  name: manna
 subjects:
   - kind: ServiceAccount
-    name: gpu-scheduler
-    namespace: gpu-scheduler
+    name: manna
+    namespace: manna
 ---
 # The leader Lease lives in the scheduler's own namespace; it needs nothing more there.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: gpu-scheduler-leader
-  namespace: gpu-scheduler
+  name: manna-leader
+  namespace: manna
 rules:
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
@@ -65,13 +65,13 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: gpu-scheduler-leader
-  namespace: gpu-scheduler
+  name: manna-leader
+  namespace: manna
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: gpu-scheduler-leader
+  name: manna-leader
 subjects:
   - kind: ServiceAccount
-    name: gpu-scheduler
-    namespace: gpu-scheduler
+    name: manna
+    namespace: manna

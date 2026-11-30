@@ -1,10 +1,10 @@
-# GPU Scheduler — Project Plan & Design
+# Manna — Project Plan & Design
 
 Target audience for the project: NVIDIA DGX Cloud (Kubernetes-based GPU infrastructure).
 Goal: a working, demoable, benchmarked Kubernetes GPU scheduler that shows you understand
 the real problems of running training and inference fleets on GPU clusters.
 
-Working name: `gpu-scheduler` (rename later if you like; `kubeflux`, `gangway`, etc.)
+Working name: `manna` (rename later if you like; `kubeflux`, `gangway`, etc.)
 
 ---
 
@@ -53,7 +53,7 @@ Two ways to build a custom scheduler on Kubernetes:
    phase with timeouts (this is how the Coscheduling plugin works, and it is awkward).
 
 2. **Standalone scheduler binary** — your own control loop with client-go informers;
-   pods opt in via `spec.schedulerName: gpu-scheduler`. This is what Volcano, YuniKorn
+   pods opt in via `spec.schedulerName: manna`. This is what Volcano, YuniKorn
    and KAI all do, precisely because they need to reason about *groups* of pods and
    *queues*, which the per-pod framework fights against.
 
@@ -82,9 +82,9 @@ Nothing actually touches a GPU; containers run `sleep`. We also label each worke
 with a topology domain to emulate a DGX SuperPOD layout:
 
 ```
-topology.gpu-scheduler.io/nvlink-domain=<node>      # 8 GPUs fully connected inside a node
-topology.gpu-scheduler.io/rack=rack-a | rack-b      # 2 nodes per rack (IB leaf switch)
-node.gpu-scheduler.io/gpu-model=H100-SXM
+topology.manna.io/nvlink-domain=<node>      # 8 GPUs fully connected inside a node
+topology.manna.io/rack=rack-a | rack-b      # 2 nodes per rack (IB leaf switch)
+node.manna.io/gpu-model=H100-SXM
 ```
 
 4 workers × 8 GPUs = a 32-GPU emulated cluster, 2 racks of 2 nodes.
@@ -100,8 +100,8 @@ node.gpu-scheduler.io/gpu-model=H100-SXM
   `minMembers` or none. Declared by pod annotations (same approach the upstream
   Coscheduling plugin started with — no CRD required):
   ```
-  gpu-scheduler.io/gang-name: llama-ft-1234
-  gpu-scheduler.io/gang-min-members: "4"
+  manna.io/gang-name: llama-ft-1234
+  manna.io/gang-min-members: "4"
   ```
   A pod with no gang annotation is a gang of size 1.
 - **Queue** — a team/project. Mapped from namespace via a ConfigMap. Has
@@ -182,7 +182,7 @@ Rejected first: a fixed wait limit (needs tuning per load, and at 50 ticks dropp
 utilization from 98% to 83%), and the snapshot rule at full size (almost never fired).
 
 Benchmark, reproducible with
-`go run ./cmd/gpusim -bench -days 16 -policies kube-default,gpu-scheduler-snapshot,gpu-scheduler`
+`go run ./cmd/gpusim -bench -days 16 -policies kube-default,manna-snapshot,manna`
 (16 days × 300 jobs per load, 4×8-GPU cluster, both triggers with bin-packing on):
 
 | Load | Scheduler | Never ran | Stuck days | Avg wait | Small-job avg | 32-GPU avg | 32-GPU worst |
@@ -201,7 +201,7 @@ a deadlocked run. (2) The default-scheduler rows were then shown deadlocking on 
 days at 95% load. Validation on a real cluster (Phase 6) showed that came from the
 model creating same-tick jobs' pods alternately, which the Job controller does not do;
 with pods created job by job, as observed, the default scheduler never got stuck, and
-the rows above are rerun that way. The gpu-scheduler rows are unaffected.
+the rows above are rerun that way. The Manna rows are unaffected.
 
 The tally wins at 85% and 95% because it catches a slow trickle of short jobs that
 start and finish before they ever pile up, which a snapshot never sees. At 70% the two
@@ -215,7 +215,7 @@ would reset every tally to zero, and a big gang close to protection would start 
 Frequent restarts could starve big gangs again. Fix, in the K8s adapter:
 
 - Persist each waiting gang's tally on the gang itself as an annotation,
-  `gpu-scheduler.io/skipped-gpus: "14"` (on the PodGroup, or on the first pod).
+  `manna.io/skipped-gpus: "14"` (on the PodGroup, or on the first pod).
 - On startup and leader takeover, load tallies from those annotations before the
   first scheduling cycle.
 - Write only on meaningful changes (e.g. every 8 GPUs, and when crossing the trigger)
@@ -234,7 +234,7 @@ keeps whole machines free for the 8-GPU pods of big jobs.
 - Fragmentation scenario: spreading leaves 5 free GPUs on every machine and the 2×8
   training job waits ~55 ticks; packing fills 1½ machines with the twelve 1-GPU pods,
   leaves two machines whole, and training starts the tick it arrives.
-- Mixed workload (`gpusim -bench -days 16 -policies gpu-scheduler-spread,gpu-scheduler`):
+- Mixed workload (`gpusim -bench -days 16 -policies manna-spread,manna`):
   better than spreading on every metric at every load, but modestly, 2-7%. 85% load: avg
   wait 212 → 201, 32-GPU worst wait 1655 → 1554. 95%: avg 347 → 338, worst 2157 → 2097.
   The gain is small because every training and fine-tune pod already fills a whole
@@ -272,7 +272,7 @@ Settings `IgnoreRacks`, `StartSplitRightAway` and `HoldAnywhere` switch each par
 for comparison.
 
 **Results.** `gpusim -bench -days 16 -rack-penalty 0.2 -policies
-kube-default,gpu-scheduler-norack,gpu-scheduler-besteffort,gpu-scheduler`
+kube-default,Manna-norack,Manna-besteffort,Manna`
 (best effort = steps 2 and 3 off):
 
 | Load | Scheduler | Avg wait | 32-GPU avg | 32-GPU worst | 2-machine jobs split |
@@ -329,7 +329,7 @@ A third idea, counting every overtake for gangs bigger than their team's share, 
 measured and dropped: mixed results within noise.
 
 **Results.** Flood scenario: team A's average wait 353 → 73, team B's 150 → 180.
-Mixed workload (`gpusim -bench -days 16 -policies gpu-scheduler-noteams,gpu-scheduler`,
+Mixed workload (`gpusim -bench -days 16 -policies manna-noteams,manna`,
 no rack penalty; both teams send similar work, so fair share has little to correct):
 
 | Load | Fair share | Avg wait | Small-job avg | 32-GPU avg | 32-GPU worst |
@@ -349,7 +349,7 @@ price of the guarantee that no team can be locked out, which shared clusters usu
 want (the reason tools like Kueue and Run:ai exist). `IgnoreTeams` turns it off.
 
 **Note on earlier tables.** Sections 4.5-4.7 were measured before fair share existed;
-`gpu-scheduler-noteams` reproduces those numbers.
+`manna-noteams` reproduces those numbers.
 
 ### 4.9 Gang-aware preemption and reclaim (built, Phase 4)
 
@@ -378,7 +378,7 @@ evicted, leaving it its half. `noisy-neighbor`: team A's average wait 73 → 1.
 
 Busy days with priorities and a realistic eviction cost
 (`gpusim -bench -days 16 -urgent 0.2 -low 0.3 -evict-cost 10 -policies
-gpu-scheduler-nopreempt,gpu-scheduler`): 20% of jobs urgent, 30% low priority, and every
+Manna-nopreempt,Manna`): 20% of jobs urgent, 30% low priority, and every
 eviction throws away 10 ticks of work (the work since the last checkpoint).
 
 | Load | Preemption | Urgent avg | Avg wait | Low-prio avg | GPU use | Lost GPU-ticks/day |
@@ -412,9 +412,9 @@ policy decision stays with the users, through priorities, as in Kubernetes.
 ## 5. Repository layout
 
 ```
-gpu-scheduler/
+manna/
 ├── cmd/
-│   ├── gpu-scheduler/      main.go — flags, informers, leader election, metrics server
+│   ├── manna/      main.go — flags, informers, leader election, metrics server
 │   ├── gpusim/             main.go — discrete-event simulator CLI
 │   └── wasm/               main.go — exports pkg/core + pkg/sim to the browser (GOOS=js GOARCH=wasm)
 ├── pkg/
@@ -457,7 +457,7 @@ gpu-scheduler/
 | 1. Scaffold ✅ | go.mod, Makefile, Dockerfile, CI skeleton, kind-up.sh with fake GPUs + labels | `make kind-up` shows 4 nodes × 8 `nvidia.com/gpu` |
 | 2. Baseline + engine ✅ | `pkg/core` types and snapshot, `pkg/baseline` model of the default kube-scheduler, `pkg/sim` step-by-step engine and scenarios | tests show the baseline stranding GPUs, fragmenting and deadlocking |
 | 3. Front end ✅ | Go→WASM bridge and `web/` dashboard showing the baseline live | the failure scenarios are visible in a browser |
-| 4. gpu-scheduler policy ✅ | gang, topology, bin-pack, fair share, preemption, added one at a time, each visible side by side | each feature has tests and a visible win in the UI |
+| 4. Manna policy ✅ | gang, topology, bin-pack, fair share, preemption, added one at a time, each visible side by side | each feature has tests and a visible win in the UI |
 | 5. K8s adapter ✅ | informers, Bind, Evict, Events, leader election, metrics, persist the starvation tally as a gang annotation (4.5) | `kubectl apply -f examples/training-job-32gpu.yaml` → 4 pods Running on one rack |
 | 6. Demos + validation ✅ | 4 scripted demos; same workload through the real default scheduler and the baseline model, placements compared | demos pass; baseline model matches the real scheduler |
 | 7. Results + polish | `gpusim` benchmark vs baseline in RESULTS.md, README, diagram, GitHub Pages deploy, resume bullets | someone else can clone & run in 10 min |
@@ -482,16 +482,16 @@ scheduling code is the same `pkg/core` the simulator and dashboard run.
   and GPU-model labels; NoSchedule/NoExecute taints and cordons mean "no new pods").
   Every pod holding resources is recorded, whoever scheduled it (`Snapshot.Record`
   skips the fit check: the cluster is what it is). Pods being deleted are `Leaving`.
-- **Waiting pods.** Pods with `schedulerName: gpu-scheduler` form gangs by the
-  `gpu-scheduler.io/gang-name` label; the namespace is the team. A gang waits until all
-  its pods exist (`gpu-scheduler.io/gang-min-members`), so part of a gang is never placed.
+- **Waiting pods.** Pods with `schedulerName: manna` form gangs by the
+  `manna.io/gang-name` label; the namespace is the team. A gang waits until all
+  its pods exist (`manna.io/gang-min-members`), so part of a gang is never placed.
 - **The loop.** Every second: read, schedule, evict, bind (binding API), and post events:
   `Scheduled`, `Preempted`, and `FailedScheduling` with the scheduler's reason, only when
   the reason changes. Preemption plans as if `Leaving` pods were gone and never picks
   them again, so a preemptor waits for its victims instead of evicting more.
 - **Safety.** Leader election on a Lease (only the holder schedules; a copy that loses it
   exits). The starvation tally is saved on waiting pods
-  (`gpu-scheduler.io/skipped-gpus`) and restored by a new leader. `/metrics` and
+  (`manna.io/skipped-gpus`) and restored by a new leader. `/metrics` and
   `/healthz` (a leader with no cycle for 30 s is unhealthy).
 - **Deployment.** `deploy/`: least-privilege RBAC (each rule commented) and a 2-replica
   Deployment, non-root, read-only filesystem. `make deploy` builds, loads and rolls out.
@@ -543,7 +543,7 @@ creators at once (training operators, several users), not with plain Jobs.
 
 Effect on results: average waits barely moved (default scheduler at 85%: 291 → 290),
 but the default scheduler's 2 deadlocked days out of 16 at 95% load disappeared, and
-with them that claim. gpu-scheduler's numbers are unchanged. The headline still holds:
+with them that claim. Manna's numbers are unchanged. The headline still holds:
 at 95% load jobs wait 21% less than with the default scheduler (366 vs 462 ticks) with
 more GPU time doing useful work (83.5% vs 80.6%), and nothing stranded.
 
@@ -580,7 +580,7 @@ fixes that with one dashboard that runs in two modes.
 1. **Cluster grid**: 2 racks × 2 nodes × 8 GPU squares, colored by job, animated as gangs land.
 2. **Job queue**: pending gangs with the scheduler's reason ("needs 32, largest free domain 16").
 3. **Team shares**: bar per queue showing deserved vs used vs borrowed GPUs.
-4. **Policy compare**: same workload under FIFO and gpu-scheduler side by side, with live
+4. **Policy compare**: same workload under FIFO and Manna side by side, with live
    utilization, fragmentation and wait-time charts. This is the screen that sells the project.
 5. **Scenario buttons**: the four demos from section 6 as one-click presets, plus "submit job".
 
@@ -605,7 +605,7 @@ when you stop paying. The WASM demo is free, permanent and shows identical behav
 
 - kubelet may reconcile away extended-resource capacity on restart → `fake-gpus.sh`
   is idempotent and the demos call it first.
-- Two schedulers in one cluster: only pods with `schedulerName: gpu-scheduler` are ours.
+- Two schedulers in one cluster: only pods with `schedulerName: manna` are ours.
   Never touch default-scheduled pods, but *do* count their GPU usage in the snapshot.
 - Preemption flapping: add a per-gang "recently preempted" cooldown and only reclaim
   when the pending gang will actually fit afterwards.

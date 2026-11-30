@@ -1,7 +1,15 @@
-# gpu-scheduler
+# Manna
 
-A Kubernetes scheduler for GPU workloads: gang scheduling, NVLink/rack topology
-awareness, GPU bin-packing, and hierarchical fair-share queues with reclaim.
+**A GPU scheduler for Kubernetes where no team gets too much, no team goes without, and
+no GPU is hoarded.**
+
+Manna starts distributed training jobs whole (gang scheduling), keeps their pods close
+(rack topology), packs small jobs tightly (GPU bin-packing), shares the cluster fairly
+between teams, and makes room for urgent work by evicting whole jobs, never half of one.
+
+*The name comes from Exodus 16: manna was shared so that "he that gathered much had
+nothing over, and he that gathered little had no lack", and manna that was hoarded
+spoiled, like GPUs held by a job that cannot run.*
 
 Status: Phases 1-6 complete. The scheduler (gang scheduling, starvation protection, GPU bin-packing, rack topology, fair share between teams, gang-aware preemption with reclaim) is benchmarked against the default scheduler (`go run ./cmd/gpusim -bench`), compared side by side in the dashboard, and runs inside a Kubernetes cluster with leader election. See [docs/PLAN.md](docs/PLAN.md) for the design.
 
@@ -20,14 +28,14 @@ and run through the same simulator for a like-for-like comparison.
 ```mermaid
 flowchart LR
   subgraph logic["Scheduling logic"]
-    core["pkg/core<br/>gpu-scheduler"]
+    core["pkg/core<br/>Manna, the scheduler"]
     baseline["pkg/baseline<br/>model of the default scheduler"]
   end
   sim["pkg/sim<br/>simulator: workloads, clock, metrics"]
   gpusim["cmd/gpusim<br/>benchmark: RESULTS.md"]
   wasm["cmd/wasm + web/<br/>dashboard in the browser"]
   k8s["pkg/k8s<br/>Kubernetes adapter"]
-  sched["cmd/gpu-scheduler<br/>2 copies, leader election"]
+  sched["cmd/manna<br/>2 copies, leader election"]
   api[("Kubernetes API")]
 
   sim --> core
@@ -72,7 +80,7 @@ cluster, checking each result. `make validate` runs the simulator's failure stor
 through the real default scheduler, to check the baseline model against reality.
 
 More examples: `examples/batch-lowprio.yaml` then `examples/urgent-job.yaml` shows
-gang-aware preemption. `gpu-scheduler --print-cluster` shows what the scheduler sees and,
+gang-aware preemption. `manna --print-cluster` shows what the scheduler sees and,
 as a dry run, what it would do.
 
 ## Dashboard

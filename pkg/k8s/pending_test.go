@@ -11,11 +11,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ours is a waiting pod for gpu-scheduler, in gang if gang is not empty, wanting
+// ours is a waiting pod for Manna, in gang if gang is not empty, wanting
 // minMembers pods in its gang if that is not empty.
 func ours(name, gang, minMembers string, created int64) *corev1.Pod {
 	p := gpuPod("team-a", name, "", "8", created)
-	p.Spec.SchedulerName = "gpu-scheduler"
+	p.Spec.SchedulerName = "manna"
 	p.Status.Phase = corev1.PodPending
 	if gang != "" {
 		p.Labels = map[string]string{GangLabel: gang}
@@ -32,7 +32,7 @@ func TestFindWorkGroupsGangs(t *testing.T) {
 		ours("train-1", "train", "2", 11),
 		ours("solo", "", "", 12),
 	}
-	w := FindWork(pods, "gpu-scheduler")
+	w := FindWork(pods, "manna")
 	if len(w.Pending) != 3 || len(w.Jobs) != 2 || len(w.Incomplete) != 0 {
 		t.Fatalf("work = %+v, want 3 pods in 2 jobs", w)
 	}
@@ -55,7 +55,7 @@ func TestFindWorkIgnoresOtherPods(t *testing.T) {
 	deleting := ours("deleting", "", "", 0)
 	now := metav1.NewTime(time.Now())
 	deleting.DeletionTimestamp = &now
-	if w := FindWork([]*corev1.Pod{other, placed, deleting}, "gpu-scheduler"); len(w.Pending) != 0 {
+	if w := FindWork([]*corev1.Pod{other, placed, deleting}, "manna"); len(w.Pending) != 0 {
 		t.Errorf("pending = %v, want none", w.Pending)
 	}
 }
@@ -63,7 +63,7 @@ func TestFindWorkIgnoresOtherPods(t *testing.T) {
 // A gang whose pods are still being created waits: placing 3 of 4 would strand GPUs.
 func TestFindWorkWaitsForTheWholeGang(t *testing.T) {
 	pods := []*corev1.Pod{ours("t-0", "t", "4", 0), ours("t-1", "t", "4", 0), ours("t-2", "t", "4", 0)}
-	w := FindWork(pods, "gpu-scheduler")
+	w := FindWork(pods, "manna")
 	if len(w.Pending) != 0 || len(w.Incomplete) != 3 {
 		t.Fatalf("work = %+v, want all 3 pods held back", w)
 	}
@@ -71,7 +71,7 @@ func TestFindWorkWaitsForTheWholeGang(t *testing.T) {
 		t.Errorf("reason = %q", r)
 	}
 	pods = append(pods, ours("t-3", "t", "4", 0))
-	if w := FindWork(pods, "gpu-scheduler"); len(w.Pending) != 4 {
+	if w := FindWork(pods, "manna"); len(w.Pending) != 4 {
 		t.Errorf("with all 4 pods, pending = %d, want 4", len(w.Pending))
 	}
 }
@@ -82,7 +82,7 @@ func TestFindWorkCountsRunningGangMembers(t *testing.T) {
 	running := ours("t-0", "t", "2", 0)
 	running.Spec.NodeName = "w1"
 	running.Status.Phase = corev1.PodRunning
-	w := FindWork([]*corev1.Pod{running, ours("t-1", "t", "2", 1)}, "gpu-scheduler")
+	w := FindWork([]*corev1.Pod{running, ours("t-1", "t", "2", 1)}, "manna")
 	if len(w.Pending) != 1 || w.Pending[0].ID != "team-a/t-1" || len(w.Jobs["team-a/t"].Tasks) != 2 {
 		t.Errorf("work = %+v, want the one waiting pod, in a job of 2", w)
 	}

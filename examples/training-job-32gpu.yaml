@@ -1,5 +1,5 @@
 # A distributed training job: 4 pods (one per machine) with 8 GPUs each, 32 in all.
-# Every pod must run at the same time, so gpu-scheduler places all 4 or none.
+# Every pod must run at the same time, so Manna places all 4 or none.
 #
 #   kubectl apply -f examples/training-job-32gpu.yaml
 #   kubectl -n team-a get pods -o wide        # all 4 on their own machines
@@ -22,11 +22,11 @@ spec:
   template:
     metadata:
       labels:
-        gpu-scheduler.io/gang-name: train-32gpu # pods with this label form one gang
+        manna.io/gang-name: train-32gpu # pods with this label form one gang
       annotations:
-        gpu-scheduler.io/gang-min-members: "4" # wait until all 4 pods exist
+        manna.io/gang-min-members: "4" # wait until all 4 pods exist
     spec:
-      schedulerName: gpu-scheduler # ask for gpu-scheduler instead of the default
+      schedulerName: manna # ask for manna instead of the default
       restartPolicy: Never
       containers:
         - name: worker

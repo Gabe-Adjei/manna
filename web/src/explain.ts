@@ -8,7 +8,7 @@ export interface StoryCopy {
   blurb: string
   /** What to look for under the default scheduler. */
   watch: string
-  /** What to look for under our scheduler. */
+  /** What to look for under Manna. */
   watchOurs: string
 }
 
@@ -54,7 +54,7 @@ export const STORIES: Record<string, StoryCopy> = {
       'At step 10 the urgent job arrives. The default scheduler stops single parts of batch jobs to make ' +
       'room: it starts fast, but a batch job is left half-running, its other part holding GPUs (orange).',
     watchOurs:
-      'At step 10 our scheduler stops one whole batch job, both of its parts, and the urgent job starts ' +
+      'At step 10 Manna stops one whole batch job, both of its parts, and the urgent job starts ' +
       'at step 11. Nothing is left half-running, and the stopped job picks up later where it left off.',
   },
   reclaim: {
@@ -64,7 +64,7 @@ export const STORIES: Record<string, StoryCopy> = {
       'Team A\'s job arrives at step 10 and waits about 290 steps for team B\'s long jobs to finish, ' +
       'even though half the cluster is team A\'s.',
     watchOurs:
-      'Team A is owed its half, so at step 10 our scheduler stops two of team B\'s jobs, exactly the ' +
+      'Team A is owed its half, so at step 10 Manna stops two of team B\'s jobs, exactly the ' +
       'GPUs team B borrowed, and team A starts at step 11. Team B keeps its own half.',
   },
   'noisy-neighbor': {
@@ -92,7 +92,7 @@ export const STORIES: Record<string, StoryCopy> = {
 // POLICY_LABEL is how each scheduler is named on the page.
 export const POLICY_LABEL: Record<string, string> = {
   'kube-default': 'Kubernetes default',
-  'gpu-scheduler': 'Our GPU scheduler',
+  manna: 'Manna',
 }
 
 // SPEEDS are the playback speeds, in steps per second.
@@ -313,7 +313,7 @@ export function narrate(frame: Frame): Narration {
     details.push(`${list(pending.map((j) => j.id))} ${pending.length === 1 ? 'is' : 'are'} waiting for GPUs to free up.`)
   }
 
-  if (frame.policy === 'gpu-scheduler' && pending.some((j) => j.pods > 1) && m.strandedGPUs === 0) {
+  if (frame.policy === 'manna' && pending.some((j) => j.pods > 1) && m.strandedGPUs === 0) {
     details.push('Waiting jobs hold no GPUs until all of their parts can start together, so nothing is wasted.')
   }
   const slowed = running.filter((j) => j.speed)

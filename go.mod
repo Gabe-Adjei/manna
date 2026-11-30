@@ -1,4 +1,4 @@
-module github.com/gabeadjei/gpu-scheduler
+module github.com/gabeadjei/manna
 
 go 1.27.4
 

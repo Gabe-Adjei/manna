@@ -6,8 +6,8 @@ package sim_test
 import (
 	"testing"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
-	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
+	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/gabeadjei/manna/pkg/sim"
 )
 
 // placeOn is a test policy that binds each pending pod to a fixed node.

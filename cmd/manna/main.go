@@ -1,4 +1,4 @@
-// Command gpu-scheduler is a gang-, topology- and fair-share-aware Kubernetes
+// Command Manna is a gang-, topology- and fair-share-aware Kubernetes
 // scheduler for GPU workloads. Pods opt in with spec.schedulerName.
 package main
 
@@ -24,8 +24,8 @@ import (
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/record"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
-	"github.com/gabeadjei/gpu-scheduler/pkg/k8s"
+	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/gabeadjei/manna/pkg/k8s"
 )
 
 // Set at build time with -ldflags "-X main.version=...".
@@ -34,14 +34,14 @@ var version = "dev"
 // main parses flags, connects to the cluster and runs the scheduling loop until it
 // is stopped. --print-cluster instead shows what it sees and would do, then exits.
 func main() {
-	schedulerName := flag.String("scheduler-name", "gpu-scheduler", "pods with this spec.schedulerName are scheduled by us")
+	schedulerName := flag.String("scheduler-name", "manna", "pods with this spec.schedulerName are scheduled by us")
 	kubeconfig := flag.String("kubeconfig", "", "path to a kubeconfig file (default: in-cluster, then ~/.kube/config)")
 	kubeContext := flag.String("context", "", "kubeconfig context to use (default: the current one)")
 	printCluster := flag.Bool("print-cluster", false, "print the cluster as the scheduler sees it and what it would do (dry run), then exit")
 	interval := flag.Duration("interval", time.Second, "how often to run a scheduling cycle")
 	runFor := flag.Duration("run-for", 0, "stop after this long (default: run until stopped)")
 	leaderElect := flag.Bool("leader-elect", true, "only schedule while holding the leader Lease, so several copies can run safely")
-	leaseName := flag.String("lease-name", "gpu-scheduler", "name of the leader Lease")
+	leaseName := flag.String("lease-name", "manna", "name of the leader Lease")
 	leaseNamespace := flag.String("lease-namespace", envOr("POD_NAMESPACE", "default"), "namespace of the leader Lease")
 	metricsAddr := flag.String("metrics-addr", ":8080", "address for /metrics and /healthz (empty: off)")
 	showVersion := flag.Bool("version", false, "print version and exit")
@@ -60,7 +60,7 @@ func main() {
 	}
 	if *printCluster {
 		if err := printClusterView(client, *schedulerName); err != nil {
-			fmt.Fprintln(os.Stderr, "gpu-scheduler:", err)
+			fmt.Fprintln(os.Stderr, "manna:", err)
 			os.Exit(1)
 		}
 		return

@@ -14,7 +14,7 @@ import { isStuck, narrate, POLICY_LABEL, SPEEDS, STORIES } from './explain'
 // Keep only the newest log entries, so long runs do not slow the page down.
 const MAX_EVENTS = 300
 // Left to right: the baseline, then ours. Lanes for policies the build lacks are dropped.
-const LANE_POLICIES = ['kube-default', 'gpu-scheduler']
+const LANE_POLICIES = ['kube-default', 'manna']
 
 // Deep links: ?scenario=stranding&t=20 opens a scenario fast-forwarded to step 20.
 const params = new URLSearchParams(window.location.search)
@@ -36,7 +36,7 @@ const laneFinished = (l: Lane) => l.frame.done || isStuck(l.frame)
 // How the two schedulers are arranged: in columns, or one above the other.
 type Layout = 'side' | 'stacked'
 // Where the page remembers this viewer's layout choice.
-const LAYOUT_KEY = 'gpusched.layout'
+const LAYOUT_KEY = 'manna.layout'
 // readLayout returns the layout this viewer last chose. Storage can be blocked, so it
 // falls back to side by side.
 function readLayout(): Layout {
@@ -169,10 +169,14 @@ export default function App() {
   return (
     <main className="page">
       <header className="masthead">
-        <h1>GPU Scheduler Lab</h1>
+        <h1>Manna</h1>
+        <p className="tagline">
+          A GPU scheduler for Kubernetes where no team gets too much, no team goes without, and
+          no GPU is hoarded.
+        </p>
         <p className="lede">
           When many AI jobs share a cluster of GPUs, something has to decide which job gets which
-          GPU. That is the scheduler. Watch Kubernetes' default scheduler and ours run the same
+          GPU. That is the scheduler. Watch Kubernetes' default scheduler and Manna run the same
           jobs side by side, live in your browser.
         </p>
       </header>
@@ -259,7 +263,7 @@ export default function App() {
             <b>What to watch for</b>
             <dl className="watch-list">
               <dt>{label('kube-default')}</dt><dd>{story.watch}</dd>
-              {lanePolicies.includes('gpu-scheduler') && <><dt>{label('gpu-scheduler')}</dt><dd>{story.watchOurs}</dd></>}
+              {lanePolicies.includes('manna') && <><dt>{label('manna')}</dt><dd>{story.watchOurs}</dd></>}
             </dl>
           </div>
         ) : current && <p className="watch"><b>What to watch for:</b> {current.description}</p>}

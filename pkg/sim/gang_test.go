@@ -1,16 +1,16 @@
 package sim_test
 
-// Scenario-level tests for gpu-scheduler: it never strands a GPU, resolves the
+// Scenario-level tests for Manna: it never strands a GPU, resolves the
 // deadlock, lets small jobs backfill, and packing fixes fragmentation.
 
 import (
 	"testing"
 
-	"github.com/gabeadjei/gpu-scheduler/pkg/core"
-	"github.com/gabeadjei/gpu-scheduler/pkg/sim"
+	"github.com/gabeadjei/manna/pkg/core"
+	"github.com/gabeadjei/manna/pkg/sim"
 )
 
-// gangEngine builds a simulator for s driven by gpu-scheduler.
+// gangEngine builds a simulator for s driven by Manna.
 func gangEngine(t *testing.T, s sim.Scenario) *sim.Engine {
 	t.Helper()
 	e, err := sim.NewForScenario(s, core.NewScheduler())
@@ -157,7 +157,7 @@ func TestFairShareStopsAFloodingTeamLockingOthersOut(t *testing.T) {
 
 // An urgent high-priority job arrives while two low-priority batch jobs fill the
 // cluster. The default scheduler preempts single pods and strands the rest of a
-// batch job; gpu-scheduler evicts exactly one whole batch job (both of its pods),
+// batch job; Manna evicts exactly one whole batch job (both of its pods),
 // strands nothing, and the urgent job starts the next tick.
 func TestPreemptionEvictsOneWholeJobForTheUrgentOne(t *testing.T) {
 	s := scenario(t, "urgent")
