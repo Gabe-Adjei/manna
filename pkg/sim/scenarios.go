@@ -94,6 +94,24 @@ func Scenarios() []Scenario {
 				return append(js, job("train", "team-a", 5, 2, 8, 20))
 			}(),
 		},
+		{
+			Name:  "noisy-neighbor",
+			Title: "One team floods the cluster",
+			Description: "Two teams share the cluster, each promised half. Team B submits 16 big batch " +
+				"jobs at once; team A's small jobs, arriving every 15 ticks, queue behind all of them " +
+				"even though team A is using nothing.",
+			Nodes: DGXCluster(2, 2),
+			Jobs: func() []JobSpec {
+				var js []JobSpec
+				for i := range 16 {
+					js = append(js, job(fmt.Sprintf("batch-%02d", i+1), "team-b", 0, 1, 8, 100))
+				}
+				for i := range 8 {
+					js = append(js, job(fmt.Sprintf("dev-%02d", i+1), "team-a", int64(5+15*i), 1, 8, 20))
+				}
+				return js
+			}(),
+		},
 		Mixed(1, 60),
 	}
 }

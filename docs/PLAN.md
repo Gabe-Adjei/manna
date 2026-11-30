@@ -298,6 +298,58 @@ kube-default,gpu-scheduler-norack,gpu-scheduler-besteffort,gpu-scheduler`
 - A 50% penalty overloads the cluster so heavily that runs become very long; not
   included.
 
+### 4.8 Fair share between teams (built, Phase 4)
+
+**Problem.** Ordering by priority then age lets one team that floods the queue lock
+the others out. In the `noisy-neighbor` scenario team B submits 16 big jobs at tick 0;
+team A's small jobs then wait 353 ticks on average, while using no GPUs at all.
+Gang scheduling, packing and topology do not help: the problem is whose turn it is.
+
+**Mechanism.** `TeamShares` gives every active team (pods running or waiting) an equal
+slice of the cluster, or a fixed number of GPUs from `FixedShares`, with the others
+splitting the rest. Nothing needs configuring. Waiting gangs are then tried team by
+team, always from the team owed the most GPUs (deserved minus used), and a team's usage
+rises as its gangs start, so freed GPUs are handed out in turn. Within a team the order
+stays priority, then age. Taking borrowed GPUs back immediately needs preemption; until
+then they return to the owed team as they free up.
+
+**Two interactions with starvation protection, found by benchmark and fixed:**
+1. *The tally mistook fairness for starvation.* When fair share let an owed team go
+   ahead of another team's older job, the tally counted that as overtaking, protected
+   the older job and held machines for it. Holding nearly doubled (28% to 47% of ticks)
+   and average waits rose 20-26%. Fix: an overtake by a different team that was owed
+   more GPUs is not counted; same-team overtakes still are.
+2. *The hold leaked.* Protection was decided on reaching the protected gang, so gangs
+   tried earlier, which fair share often puts first, took the machines being emptied.
+   Protected big jobs waited 50-70% longer after protection. Fix: decide protection and
+   the hold before placing any gang (`protect`), so the hold applies to everyone.
+
+A third idea, counting every overtake for gangs bigger than their team's share, was
+measured and dropped: mixed results within noise.
+
+**Results.** Flood scenario: team A's average wait 353 → 73, team B's 150 → 180.
+Mixed workload (`gpusim -bench -days 16 -policies gpu-scheduler-noteams,gpu-scheduler`,
+no rack penalty; both teams send similar work, so fair share has little to correct):
+
+| Load | Fair share | Avg wait | Small-job avg | 32-GPU avg | 32-GPU worst |
+|---|---|---|---|---|---|
+| 70% | off | 95 | 75 | 211 | 927 |
+| 70% | **on (default)** | 98 | 75 | 236 | 1268 |
+| 85% | off | 201 | 168 | 355 | 1576 |
+| 85% | **on (default)** | 204 | 167 | 391 | 1924 |
+| 95% | off | 340 | 299 | 516 | 2125 |
+| 95% | **on (default)** | 351 | 299 | 586 | 2340 |
+
+**The honest trade-off.** Average and small-job waits are within ~3% either way. The
+cost falls on the biggest jobs: ~11-14% longer average waits and a worse worst case. A
+32-GPU job is twice its team's fair share, so under fair share it can only run by
+borrowing, and borrowing comes after other teams' fair claims. That is the inherent
+price of the guarantee that no team can be locked out, which shared clusters usually
+want (the reason tools like Kueue and Run:ai exist). `IgnoreTeams` turns it off.
+
+**Note on earlier tables.** Sections 4.5-4.7 were measured before fair share existed;
+`gpu-scheduler-noteams` reproduces those numbers.
+
 ---
 
 ## 5. Repository layout

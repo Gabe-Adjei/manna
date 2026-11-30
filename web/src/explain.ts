@@ -45,6 +45,16 @@ export const STORIES: Record<string, StoryCopy> = {
       'before starting the next. Two machines stay completely empty, so "train" starts the ' +
       'moment it arrives at step 5.',
   },
+  'noisy-neighbor': {
+    title: 'One team floods the cluster',
+    blurb: 'Two teams are each promised half the GPUs. Team B submits 16 big jobs at once; team A keeps sending small ones.',
+    watch:
+      'Team B\'s jobs arrived first, so they take every GPU and team A\'s small jobs wait in line behind ' +
+      'all of them, even though team A is using nothing. Hover the "dev" jobs in the table.',
+    watchOurs:
+      'Team A is owed its half, so as each machine frees up, team A\'s waiting job goes first. Team A\'s ' +
+      'jobs wait about 73 steps on average instead of about 353, and team B waits only a little longer.',
+  },
   mixed: {
     title: 'A realistic busy day',
     blurb: 'Dozens of jobs of all sizes arrive at random times from two teams.',

@@ -174,9 +174,10 @@ type Summary struct {
 
 // JobResult is how one job fared in a run.
 type JobResult struct {
-	ID   string `json:"id"`
-	Pods int    `json:"pods"`
-	GPUs int64  `json:"gpus"`
+	ID    string `json:"id"`
+	Queue string `json:"queue"` // the team that submitted it
+	Pods  int    `json:"pods"`
+	GPUs  int64  `json:"gpus"`
 	// Wait is ticks from arrival until all pods were placed, or -1 if it never started.
 	Wait int64 `json:"wait"`
 	// StartRacks is how many racks its pods spanned when it started (0 if never).
@@ -187,7 +188,7 @@ type JobResult struct {
 func (e *Engine) JobResults() []JobResult {
 	out := make([]JobResult, len(e.jobs))
 	for i, j := range e.jobs {
-		r := JobResult{ID: j.spec.ID, Pods: j.spec.Pods, GPUs: j.spec.GPUs(), Wait: -1}
+		r := JobResult{ID: j.spec.ID, Queue: j.spec.Queue, Pods: j.spec.Pods, GPUs: j.spec.GPUs(), Wait: -1}
 		if j.started >= 0 {
 			r.Wait, r.StartRacks = j.started-j.spec.Arrival, j.startRacks
 		}

@@ -116,3 +116,41 @@ func TestSpreadStillFragments(t *testing.T) {
 		t.Errorf("tick 5: %+v; want 20 fragmented free GPUs", f.Metrics)
 	}
 }
+
+// teamAvgWait is the average wait of one team's jobs in a finished run.
+func teamAvgWait(t *testing.T, e *sim.Engine, team string) int64 {
+	t.Helper()
+	var sum, n int64
+	for _, r := range e.JobResults() {
+		if r.Queue == team && r.Wait >= 0 {
+			sum += r.Wait
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatalf("no %s jobs started", team)
+	}
+	return sum / n
+}
+
+// When team-b floods the cluster, fair share lets team-a's jobs go first as GPUs
+// free up, because team-a is owed its half. Without it, team-a queues behind all
+// of team-b's batch jobs.
+func TestFairShareStopsAFloodingTeamLockingOthersOut(t *testing.T) {
+	s := scenario(t, "noisy-neighbor")
+	run := func(p core.Policy) *sim.Engine {
+		e, err := sim.New(s.Nodes, s.Jobs, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sum := e.Run(5000); sum.Finished != len(s.Jobs) {
+			t.Fatalf("summary = %+v, want every job finished", sum)
+		}
+		return e
+	}
+	off := teamAvgWait(t, run(&core.Scheduler{IgnoreTeams: true}), "team-a")
+	on := teamAvgWait(t, run(core.NewScheduler()), "team-a")
+	if off < 300 || on > 100 {
+		t.Errorf("team-a avg wait: %d without fair share, %d with; want >300 without and <100 with", off, on)
+	}
+}

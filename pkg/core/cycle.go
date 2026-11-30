@@ -6,6 +6,7 @@ package core
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -33,7 +34,13 @@ import (
 //     no rack has room right now, a gang that fits in one rack waits for one until
 //     it has been overtaken, then starts across racks. Machines held for a
 //     protected gang come from one rack too when it fits.
-//   - Not yet: fair share, gang-aware preemption.
+//   - Fair share between teams (done): every active team deserves an equal slice
+//     of the cluster unless FixedShares says otherwise (see TeamShares). Waiting
+//     gangs are tried team by team, always from the team owed the most GPUs, so
+//     one team flooding the queue cannot lock the others out. Within a team the
+//     order stays priority, then age. Taking borrowed GPUs back right away needs
+//     preemption; until then they return to the owed team as they free up.
+//   - Not yet: gang-aware preemption.
 type Scheduler struct {
 	Trigger    Trigger
 	NodeChoice NodeChoice
@@ -49,6 +56,12 @@ type Scheduler struct {
 	// held machines come from a single rack when one rack can fit it, so it starts
 	// together. Kept to measure what that adds.
 	HoldAnywhere bool
+	// FixedShares optionally sets how many GPUs a team deserves. Teams not listed
+	// split the rest equally, so with nothing set every active team gets the same.
+	FixedShares map[string]int64
+	// IgnoreTeams turns fair share off: gangs are tried in priority-then-age order
+	// whatever team they belong to. Kept to measure what fair share adds.
+	IgnoreTeams bool
 	// skipped is, per waiting job, the GPUs of newer gangs that started while it
 	// waited. Only TriggerSkippedTally uses it.
 	skipped map[string]int64
@@ -104,31 +117,22 @@ func (sc *Scheduler) Schedule(snap *Snapshot, pending []*Task, jobs map[string]*
 	d := Decision{Pending: map[string]string{}}
 	gangs := Gangs(pending, jobs)
 	sc.forgetStarted(gangs)
-	var protected *Gang
-	var held map[string]bool // machines no gang after the protected one may use
+	// Each team's share as the cycle starts, before anything is placed: fair share
+	// orders by it, and the tally uses it to tell fair overtakes from unfair ones.
+	var shares map[string]TeamShare
+	if !sc.IgnoreTeams {
+		shares = TeamShares(s, gangs, sc.FixedShares)
+	}
+
+	// Decide protection before placing anything, so the hold is in force for every
+	// gang this cycle. (Deciding it on reaching the protected gang let gangs tried
+	// earlier, which fair share often puts first, take the machines being emptied.)
+	protected, held := sc.protect(s, gangs)
+
 	var started, waiting []*Gang
-	for _, g := range gangs {
-		pick := sc.NodeChoice.picker()
-		if held != nil {
-			pick = avoiding(held, pick)
-		}
-		place := PlaceGang
-		if !sc.IgnoreRacks {
-			place = PlaceGangInOneRack
-		}
-		// Waiting for one rack applies only to gangs that some rack could hold at all
-		// (a gang bigger than any rack would wait forever), and only until the gang
-		// has been overtaken; after that it may start across racks like any other.
-		waitRack := !sc.IgnoreRacks && !sc.StartSplitRightAway && len(g.Tasks) > 1 && holdInOneRack(s, g) != nil
-		if waitRack {
-			if _, overtaken := sc.overtaken(s, g); overtaken {
-				waitRack = false
-			}
-		}
-		if waitRack {
-			place = placeInOneRackOnly
-		}
-		bindings, fitted, ok := place(s, g, pick)
+	next := sc.order(s, gangs, shares)
+	for g := next(nil); g != nil; g = next(started) {
+		bindings, fitted, ok, waitRack, pick := sc.try(s, g, held, g == protected)
 		if ok {
 			d.Bindings = append(d.Bindings, bindings...)
 			started = append(started, g)
@@ -141,15 +145,8 @@ func (sc *Scheduler) Schedule(snap *Snapshot, pending []*Task, jobs map[string]*
 				reason += " It could start now across racks, but waits for room in one rack."
 			}
 		}
-		if why, yes := sc.overtaken(s, g); protected == nil && yes {
-			protected = g
-			held = nil
-			if !sc.HoldAnywhere && !sc.IgnoreRacks {
-				held = holdInOneRack(s, g)
-			}
-			if held == nil {
-				held = holdFor(s, g)
-			}
+		if g == protected {
+			why, _ := sc.overtaken(s, g)
 			reason += fmt.Sprintf(" Protected: %s.", why)
 			if held != nil {
 				reason += fmt.Sprintf(" Holding %s for it.", strings.Join(sortedKeys(held), ", "))
@@ -167,8 +164,117 @@ func (sc *Scheduler) Schedule(snap *Snapshot, pending []*Task, jobs map[string]*
 			d.Held[n] = protected.Job.ID
 		}
 	}
-	sc.tally(started, waiting)
+	sc.tally(started, waiting, shares)
 	return d
+}
+
+// protect picks this cycle's protected gang, if any: the first gang in the usual
+// order (priority, then age) that has been overtaken and cannot start right now.
+// It returns that gang and the machines to hold for it (nil if none can be held).
+func (sc *Scheduler) protect(s *Snapshot, gangs []*Gang) (*Gang, map[string]bool) {
+	for _, g := range gangs {
+		if _, yes := sc.overtaken(s, g); !yes {
+			continue
+		}
+		if _, _, fits, _, _ := sc.try(s.Clone(), g, nil, false); fits {
+			continue // it will simply start this cycle
+		}
+		var held map[string]bool
+		if !sc.HoldAnywhere && !sc.IgnoreRacks {
+			held = holdInOneRack(s, g)
+		}
+		if held == nil {
+			held = holdFor(s, g)
+		}
+		return g, held
+	}
+	return nil, nil
+}
+
+// try attempts to place g on s with the scheduler's placement rules: bin-packing,
+// one rack when possible, waiting for a rack, and keeping off held machines unless
+// g is the gang they are held for. It reports whether g waited for a rack, and
+// the node picker used, for the pending message.
+func (sc *Scheduler) try(s *Snapshot, g *Gang, held map[string]bool, isProtected bool) (
+	bindings []Binding, fitted int, ok, waitRack bool, pick NodePicker) {
+	pick = sc.NodeChoice.picker()
+	if held != nil && !isProtected {
+		pick = avoiding(held, pick)
+	}
+	place := PlaceGang
+	if !sc.IgnoreRacks {
+		place = PlaceGangInOneRack
+	}
+	// Waiting for one rack applies only to gangs that some rack could hold at all
+	// (a gang bigger than any rack would wait forever), and only until the gang
+	// has been overtaken; after that it may start across racks like any other.
+	waitRack = !sc.IgnoreRacks && !sc.StartSplitRightAway && len(g.Tasks) > 1 && holdInOneRack(s, g) != nil
+	if waitRack {
+		if _, overtaken := sc.overtaken(s, g); overtaken {
+			waitRack = false
+		}
+	}
+	if waitRack {
+		place = placeInOneRackOnly
+	}
+	bindings, fitted, ok = place(s, g, pick)
+	return bindings, fitted, ok, waitRack, pick
+}
+
+// order returns a function that hands out the gangs to try, one at a time. Called
+// with the gangs started so far, it returns the next gang, or nil when all have
+// been tried. With fair share on, the next gang comes from the team owed the most
+// GPUs (ties go to whichever team's next gang is earlier in the usual order), and
+// a team's usage goes up as its gangs start, so GPUs are handed out in turn.
+func (sc *Scheduler) order(s *Snapshot, gangs []*Gang, start map[string]TeamShare) func(started []*Gang) *Gang {
+	if sc.IgnoreTeams {
+		i := 0
+		return func([]*Gang) *Gang {
+			if i == len(gangs) {
+				return nil
+			}
+			i++
+			return gangs[i-1]
+		}
+	}
+	shares := maps.Clone(start)             // updated as gangs start; start stays as it was
+	rank := make(map[*Gang]int, len(gangs)) // position in the usual order, for ties
+	queues := map[string][]*Gang{}
+	for i, g := range gangs {
+		rank[g] = i
+		queues[g.Job.Queue] = append(queues[g.Job.Queue], g)
+	}
+	counted := 0 // how many of started have been added to their team's usage
+	return func(started []*Gang) *Gang {
+		for ; counted < len(started); counted++ {
+			g := started[counted]
+			sh := shares[g.Job.Queue]
+			sh.Used += g.GPUs()
+			shares[g.Job.Queue] = sh
+		}
+		// Team names can be empty (pods with no team), so track "found" separately.
+		var best string
+		found := false
+		for team, q := range queues {
+			if len(q) == 0 {
+				continue
+			}
+			if !found {
+				best, found = team, true
+				continue
+			}
+			ob, ot := shares[best].Owed(), shares[team].Owed()
+			if ot > ob || (ot == ob && rank[q[0]] < rank[queues[best][0]]) {
+				best = team
+			}
+		}
+		if !found {
+			return nil
+		}
+		g := queues[best][0]
+		queues[best] = queues[best][1:]
+		return g
+	}
 }
 
 // overtaken applies the trigger to a gang that did not fit, and says why in words.
@@ -182,8 +288,11 @@ func (sc *Scheduler) overtaken(s *Snapshot, g *Gang) (string, bool) {
 }
 
 // tally adds the GPUs of every gang that started this cycle to each older gang
-// still waiting: it was skipped by that much.
-func (sc *Scheduler) tally(started, waiting []*Gang) {
+// still waiting: it was skipped by that much. An overtake by a gang from another
+// team that was owed more GPUs (shares, as the cycle started) is not counted:
+// fair share entitled that team to go first, so it is not starvation. Same-team
+// overtakes always count. With fair share off, shares is nil and all count.
+func (sc *Scheduler) tally(started, waiting []*Gang, shares map[string]TeamShare) {
 	if sc.Trigger != TriggerSkippedTally {
 		return
 	}
@@ -195,9 +304,14 @@ func (sc *Scheduler) tally(started, waiting []*Gang) {
 	}
 	for _, w := range waiting {
 		for _, st := range started {
-			if st.Job.Created > w.Job.Created {
-				sc.skipped[w.Job.ID] += st.GPUs()
+			if st.Job.Created <= w.Job.Created {
+				continue // not newer, so not an overtake
 			}
+			if st.Job.Queue != w.Job.Queue && shares != nil &&
+				shares[st.Job.Queue].Owed() > shares[w.Job.Queue].Owed() {
+				continue // fair share let a team that was owed more go first
+			}
+			sc.skipped[w.Job.ID] += st.GPUs()
 		}
 	}
 }

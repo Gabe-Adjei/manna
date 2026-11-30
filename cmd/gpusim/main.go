@@ -31,6 +31,7 @@ var policies = map[string]func(seed uint64) core.Policy{
 	"gpu-scheduler":              func(uint64) core.Policy { return core.NewScheduler() },
 	"gpu-scheduler-spread":       func(uint64) core.Policy { return &core.Scheduler{NodeChoice: core.Spread} },
 	"gpu-scheduler-norack":       func(uint64) core.Policy { return &core.Scheduler{IgnoreRacks: true} },
+	"gpu-scheduler-noteams":      func(uint64) core.Policy { return &core.Scheduler{IgnoreTeams: true} },
 	"gpu-scheduler-nowait":       func(uint64) core.Policy { return &core.Scheduler{StartSplitRightAway: true} },
 	"gpu-scheduler-holdanywhere": func(uint64) core.Policy { return &core.Scheduler{HoldAnywhere: true} },
 	"gpu-scheduler-besteffort": func(uint64) core.Policy {
@@ -85,14 +86,15 @@ func runScenarios(pols []string, seed uint64, jobs int, load float64, maxTicks i
 	scenarios[len(scenarios)-1] = sim.MixedAtLoad(seed, jobs, load)
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(w, "scenario\tscheduler\tticks\tfinished\tnever ran\tstuck\tutilization\tstranded GPU-ticks\tmean wait\tp95 wait\t")
+	fmt.Fprintln(w, "scenario\tscheduler\tticks\tfinished\tnever ran\tstuck\tutilization\tstranded GPU-ticks\tmean wait\tp95 wait\tteam-a wait\tteam-b wait\t")
 	for _, sc := range scenarios {
 		for _, name := range pols {
 			e := newEngine(sc, policies[name](seed), penalty)
 			s := e.Run(maxTicks)
-			fmt.Fprintf(w, "%s\t%s\t%d\t%d/%d\t%d\t%s\t%.1f%%\t%d\t%.1f\t%d\t\n",
+			res := e.JobResults()
+			fmt.Fprintf(w, "%s\t%s\t%d\t%d/%d\t%d\t%s\t%.1f%%\t%d\t%.1f\t%d\t%s\t%s\t\n",
 				sc.Name, name, s.Ticks, s.Finished, s.Jobs, s.NeverRan, yesNo(s.Stuck), 100*s.Utilization,
-				s.StrandedGPUTicks, s.MeanWait, s.P95Wait)
+				s.StrandedGPUTicks, s.MeanWait, s.P95Wait, teamWait(res, "team-a"), teamWait(res, "team-b"))
 		}
 	}
 	w.Flush()
@@ -179,6 +181,18 @@ func newEngine(sc sim.Scenario, p core.Policy, penalty float64) *sim.Engine {
 	return e
 }
 
+// teamWait is the average wait of one team's jobs that started, or "-" if none did.
+func teamWait(results []sim.JobResult, queue string) string {
+	var sum, n int64
+	for _, r := range results {
+		if r.Queue == queue && r.Wait >= 0 {
+			sum += r.Wait
+			n++
+		}
+	}
+	return avg(sum, n)
+}
+
 // avg returns sum/n rounded to a whole number, or "-" when there is nothing to average.
 func avg(sum, n int64) string {
 	if n == 0 {
@@ -231,7 +245,7 @@ func parsePolicies(s string) ([]string, error) {
 
 // policyNames lists the schedulers in a fixed order for help text and errors.
 func policyNames() []string {
-	return []string{"kube-default", "gpu-scheduler", "gpu-scheduler-norack", "gpu-scheduler-nowait",
+	return []string{"kube-default", "gpu-scheduler", "gpu-scheduler-noteams", "gpu-scheduler-norack", "gpu-scheduler-nowait",
 		"gpu-scheduler-holdanywhere", "gpu-scheduler-besteffort", "gpu-scheduler-spread", "gpu-scheduler-snapshot"}
 }
 
