@@ -117,12 +117,30 @@ export function whyText(j: JobView): string {
   const r = j.reason
   if (r.startsWith('gang:')) {
     const fit = r.match(/only (\d+) fit now/)
-    if (j.pods > 1) {
-      return `Waits until all ${j.pods} parts fit at the same time` +
+    let text: string
+    if (r.includes('waits for room in one rack')) {
+      text = `Could start now with its parts split across racks, but waits for room in one rack, ` +
+        'where its parts talk to each other faster.'
+    } else if (j.pods > 1) {
+      text = `Waits until all ${j.pods} parts fit at the same time` +
         (fit ? ` (only ${fit[1]} would fit now)` : '') +
         '. It holds no GPUs while it waits, so nothing is wasted.'
+    } else {
+      text = `Needs ${plural(j.gpus, 'GPU')} on one machine. Waiting for room.`
     }
-    return `Needs ${plural(j.gpus, 'GPU')} on one machine. Waiting for room.`
+    // Starvation protection: this job is having machines saved for it, or is
+    // waiting while machines are saved for another job.
+    const holding = r.match(/Holding ([\w, -]+) for it\./)
+    const heldFor = r.match(/([\w, -]+) held for ([\w-]+)\./)
+    if (holding) {
+      text += ` It has waited while newer jobs went ahead, so ${holding[1].split(', ').map(machineName).join(' and ')} ` +
+        'are being saved for it: nothing new starts there until it fits.'
+    } else if (r.includes('Protected:')) {
+      text += ' It has waited while newer jobs went ahead, so it is first in line.'
+    } else if (heldFor) {
+      text += ` Some machines are being saved for "${heldFor[2]}", which has waited longer.`
+    }
+    return text
   }
   const out: string[] = []
   if (r.includes('nvidia.com/gpu')) {

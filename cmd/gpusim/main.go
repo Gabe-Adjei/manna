@@ -27,9 +27,15 @@ var benchSeeds = []uint64{1, 7, 42, 3, 99, 5, 11, 23, 13, 17, 29, 31, 37, 41, 43
 
 // policies are the schedulers gpusim can run, by name.
 var policies = map[string]func(seed uint64) core.Policy{
-	"kube-default":         func(seed uint64) core.Policy { return baseline.NewKubeDefault(seed) },
-	"gpu-scheduler":        func(uint64) core.Policy { return core.NewScheduler() },
-	"gpu-scheduler-spread": func(uint64) core.Policy { return &core.Scheduler{NodeChoice: core.Spread} },
+	"kube-default":               func(seed uint64) core.Policy { return baseline.NewKubeDefault(seed) },
+	"gpu-scheduler":              func(uint64) core.Policy { return core.NewScheduler() },
+	"gpu-scheduler-spread":       func(uint64) core.Policy { return &core.Scheduler{NodeChoice: core.Spread} },
+	"gpu-scheduler-norack":       func(uint64) core.Policy { return &core.Scheduler{IgnoreRacks: true} },
+	"gpu-scheduler-nowait":       func(uint64) core.Policy { return &core.Scheduler{StartSplitRightAway: true} },
+	"gpu-scheduler-holdanywhere": func(uint64) core.Policy { return &core.Scheduler{HoldAnywhere: true} },
+	"gpu-scheduler-besteffort": func(uint64) core.Policy {
+		return &core.Scheduler{StartSplitRightAway: true, HoldAnywhere: true}
+	},
 	"gpu-scheduler-snapshot": func(uint64) core.Policy {
 		return &core.Scheduler{Trigger: core.TriggerNewerRunning}
 	},
@@ -225,7 +231,8 @@ func parsePolicies(s string) ([]string, error) {
 
 // policyNames lists the schedulers in a fixed order for help text and errors.
 func policyNames() []string {
-	return []string{"kube-default", "gpu-scheduler", "gpu-scheduler-spread", "gpu-scheduler-snapshot"}
+	return []string{"kube-default", "gpu-scheduler", "gpu-scheduler-norack", "gpu-scheduler-nowait",
+		"gpu-scheduler-holdanywhere", "gpu-scheduler-besteffort", "gpu-scheduler-spread", "gpu-scheduler-snapshot"}
 }
 
 // fail prints an error and exits with status 1.

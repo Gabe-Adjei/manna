@@ -243,6 +243,61 @@ keeps whole machines free for the 8-GPU pods of big jobs.
 - Honest claim: eliminates fragmentation in the scatter scenario; modest improvement on
   mixed workloads at no cost.
 
+### 4.7 Topology (built, Phase 4)
+
+**Why.** The pods of a training job exchange their updates every step (all-reduce),
+and no pod starts the next step until everyone has. Links inside a machine (NVLink)
+are fastest, links between machines in one rack are slower, and links between racks
+slower again and shared with other jobs. A job split across racks waits on the slowest
+link every step.
+
+**Modeling it.** The simulator had no notion of link speed, so topology could not show
+any effect. `Engine.SetCrossRackPenalty(p)` makes a job spanning several racks run at
+`(1 - p)` speed per extra rack. This is an assumption, not a measurement, so it is off
+by default and results are shown at several values. Utilization counts useful work, so
+a slowed job does not look more efficient. Note that 32-GPU jobs need both racks of
+this cluster and pay the penalty under every scheduler, which adds load: compare
+schedulers within one penalty, not across penalties.
+
+**Mechanism.**
+1. A gang needing several machines is placed inside one rack when any rack has room;
+   among those, the rack with the fewest free GPUs (packing at rack level).
+2. If no rack has room right now but one could hold the gang, it waits for one, until
+   it has been overtaken (the starvation tally); then it may start across racks. Gangs
+   bigger than any rack never wait for one: the first version did, and deadlocked on
+   7 of 16 days, which the "stuck days" column caught.
+3. Machines held for a protected gang come from one rack when it fits.
+
+Settings `IgnoreRacks`, `StartSplitRightAway` and `HoldAnywhere` switch each part off
+for comparison.
+
+**Results.** `gpusim -bench -days 16 -rack-penalty 0.2 -policies
+kube-default,gpu-scheduler-norack,gpu-scheduler-besteffort,gpu-scheduler`
+(best effort = steps 2 and 3 off):
+
+| Load | Scheduler | Avg wait | 32-GPU avg | 32-GPU worst | 2-machine jobs split |
+|---|---|---|---|---|---|
+| 85% | default kube-scheduler | 602 | 832 | 3223 | 67% |
+| 85% | ours, topology off | 434 | 619 | 2583 | 39% |
+| 85% | ours, best-effort topology | 403 | 584 | 2460 | 16% |
+| 85% | **ours, full topology (default)** | **391** | **572** | **2460** | **6%** |
+| 95% | default kube-scheduler | 792* | 1078* | 3957* | 65% |
+| 95% | ours, topology off | 645 | 833 | 3124 | 35% |
+| 95% | ours, best-effort topology | 609 | 797 | 3017 | 15% |
+| 95% | **ours, full topology (default)** | **598** | **790** | **3017** | **8%** |
+
+\* deadlocked on 2 of 16 days, 257 jobs never ran.
+
+- Best-effort topology does most of the work: splitting falls from ~39% to ~15% and
+  average wait improves ~7% at 85%. Waiting for a rack and holding in one rack cut
+  splitting to 6-8% for a further 1-3%; differences that small are near the noise of
+  16 days, but the split rate drop is clear.
+- With no penalty, best-effort topology changes no wait at all (a 2-machine gang fills
+  two whole machines either way), and waiting for a rack costs 1-3%. Kept on by default
+  because real clusters do pay for cross-rack traffic.
+- A 50% penalty overloads the cluster so heavily that runs become very long; not
+  included.
+
 ---
 
 ## 5. Repository layout
