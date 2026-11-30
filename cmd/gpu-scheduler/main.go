@@ -4,10 +4,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
@@ -38,6 +40,10 @@ func main() {
 	printCluster := flag.Bool("print-cluster", false, "print the cluster as the scheduler sees it and what it would do (dry run), then exit")
 	interval := flag.Duration("interval", time.Second, "how often to run a scheduling cycle")
 	runFor := flag.Duration("run-for", 0, "stop after this long (default: run until stopped)")
+	leaderElect := flag.Bool("leader-elect", true, "only schedule while holding the leader Lease, so several copies can run safely")
+	leaseName := flag.String("lease-name", "gpu-scheduler", "name of the leader Lease")
+	leaseNamespace := flag.String("lease-namespace", envOr("POD_NAMESPACE", "default"), "namespace of the leader Lease")
+	metricsAddr := flag.String("metrics-addr", ":8080", "address for /metrics and /healthz (empty: off)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -76,9 +82,42 @@ func main() {
 	defer broadcaster.Shutdown()
 	recorder := broadcaster.NewRecorder(scheme.Scheme, corev1.EventSource{Component: *schedulerName})
 
-	r := &k8s.Runner{Client: client, SchedulerName: *schedulerName, Policy: core.NewScheduler(), Recorder: recorder, Log: log}
-	r.Run(ctx, *interval)
+	metrics := &k8s.Metrics{}
+	if *metricsAddr != "" {
+		srv := &http.Server{Addr: *metricsAddr, Handler: metrics.Handler(), ReadHeaderTimeout: 5 * time.Second}
+		go func() {
+			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("metrics server", "err", err)
+			}
+		}()
+		defer srv.Close()
+	}
+
+	// A fresh policy each time this copy starts leading: its memory (nominations)
+	// must not carry over from a time it was not in charge; the starvation tally is
+	// restored from the pods instead.
+	lead := func(ctx context.Context) {
+		metrics.SetLeader(true)
+		defer metrics.SetLeader(false)
+		r := &k8s.Runner{Client: client, SchedulerName: *schedulerName, Policy: core.NewScheduler(),
+			Recorder: recorder, Log: log, Metrics: metrics}
+		r.Run(ctx, *interval)
+	}
+	if !*leaderElect {
+		lead(ctx)
+	} else if err := k8s.RunAsLeader(ctx, client, k8s.LeaderConfig{Namespace: *leaseNamespace, Name: *leaseName}, log, lead); err != nil {
+		log.Error("exiting", "err", err)
+		os.Exit(1)
+	}
 	log.Info("stopped")
+}
+
+// envOr returns the environment variable key, or def if it is not set.
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
 
 // printClusterView reads the cluster once and prints, per machine, its rack and

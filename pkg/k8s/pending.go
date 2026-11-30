@@ -21,6 +21,8 @@ type Work struct {
 	// Incomplete explains, per waiting pod left out, why: its gang does not have all
 	// of its pods yet. Scheduling part of a gang would strand GPUs.
 	Incomplete map[string]string
+	// Skipped is the starvation tally saved on waiting pods, per job (see SkippedAnn).
+	Skipped map[string]int64
 }
 
 // Waiting reports whether a pod is ours to schedule: it asked for schedulerName,
@@ -37,7 +39,7 @@ func Waiting(p *corev1.Pod, schedulerName string) bool {
 // should be every pod in the cluster, as for BuildSnapshot, so task sequence numbers
 // match.
 func FindWork(pods []*corev1.Pod, schedulerName string) Work {
-	w := Work{Jobs: map[string]*core.Job{}, Incomplete: map[string]string{}}
+	w := Work{Jobs: map[string]*core.Job{}, Incomplete: map[string]string{}, Skipped: map[string]int64{}}
 	type gang struct {
 		job     *core.Job
 		members int // pods that exist and are not finished: running or waiting
@@ -67,6 +69,9 @@ func FindWork(pods []*corev1.Pod, schedulerName string) Work {
 		}
 		if Waiting(p, schedulerName) {
 			g.waiting = append(g.waiting, t)
+			if n, err := strconv.ParseInt(p.Annotations[SkippedAnn], 10, 64); err == nil && n > w.Skipped[t.Job] {
+				w.Skipped[t.Job] = n
+			}
 		}
 	}
 	for _, id := range order {

@@ -27,6 +27,9 @@ const (
 	GPUModelLabel                        = "node.gpu-scheduler.io/gpu-model"
 	GangLabel                            = "gpu-scheduler.io/gang-name"
 	GangMinMemberAnn                     = "gpu-scheduler.io/gang-min-members"
+	// SkippedAnn on a waiting pod saves its gang's starvation tally, so it survives
+	// a scheduler restart or a change of leader.
+	SkippedAnn = "gpu-scheduler.io/skipped-gpus"
 )
 
 // NodeFrom translates a Kubernetes node. Its capacity is what pods may use

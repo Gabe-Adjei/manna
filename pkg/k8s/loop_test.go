@@ -13,6 +13,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -169,5 +170,80 @@ func TestCycleEvictsAWholeJobForAnUrgentOne(t *testing.T) {
 	}
 	if preempted != 2 {
 		t.Errorf("%d Preempted events, want 2", preempted)
+	}
+}
+
+// withGPUs sets how many GPUs pod p asks for.
+func withGPUs(p *corev1.Pod, gpus string) *corev1.Pod {
+	p.Spec.Containers[0].Resources.Requests[GPUResource] = resource.MustParse(gpus)
+	return p
+}
+
+// patches lists "pod: patch" for every patch the fake client received.
+func patches(c *fake.Clientset) []string {
+	var out []string
+	for _, a := range c.Actions() {
+		if pa, ok := a.(k8stesting.PatchAction); ok {
+			out = append(out, pa.GetName()+": "+string(pa.GetPatch()))
+		}
+	}
+	return out
+}
+
+// Each machine has 1 GPU free, so the waiting 2x8 gang "big" cannot fit. A newer
+// 1-GPU pod starts ahead of it, so big's starvation tally rises to 1, and the
+// scheduler saves that on both of big's waiting pods.
+func TestCycleSavesTheTallyOnWaitingPods(t *testing.T) {
+	objs := []runtime.Object{dgxNode("w1", "rack-a"), dgxNode("w2", "rack-a"), dgxNode("w3", "rack-b"), dgxNode("w4", "rack-b")}
+	for _, n := range []string{"w1", "w2", "w3", "w4"} {
+		objs = append(objs, withGPUs(bound("old-"+n, "", n, 0), "7"))
+	}
+	objs = append(objs, ours("big-0", "big", "2", 10), ours("big-1", "big", "2", 10), withGPUs(ours("small", "", "", 20), "1"))
+	r, c, _ := runner(objs...)
+	if _, err := r.Cycle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := patches(c)
+	want := `{"metadata":{"annotations":{"gpu-scheduler.io/skipped-gpus":"1"}}}`
+	if len(got) != 2 || !strings.HasSuffix(got[0], want) || !strings.HasSuffix(got[1], want) {
+		t.Errorf("patches = %v, want big-0 and big-1 annotated with a tally of 1", got)
+	}
+}
+
+// A new leader starts with an empty tally. Big's pods carry the tally the old leader
+// saved (16, its full size), so on its first cycle the new leader protects big right
+// away, as the old one would have.
+func TestNewLeaderRestoresTheTally(t *testing.T) {
+	setup := func(saved string) []runtime.Object {
+		objs := []runtime.Object{dgxNode("w1", "rack-a"), dgxNode("w2", "rack-a"), dgxNode("w3", "rack-b"), dgxNode("w4", "rack-b")}
+		for _, n := range []string{"w1", "w2", "w3", "w4"} {
+			objs = append(objs, withGPUs(bound("old-"+n, "", n, 0), "7"))
+		}
+		for _, n := range []string{"big-0", "big-1"} {
+			p := ours(n, "big", "2", 10)
+			if saved != "" {
+				p.Annotations[SkippedAnn] = saved
+			}
+			objs = append(objs, p)
+		}
+		return objs
+	}
+	protected := func(objs []runtime.Object) bool {
+		r, _, rec := runner(objs...)
+		if _, err := r.Cycle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range drain(rec) {
+			if strings.Contains(e, "Protected:") {
+				return true
+			}
+		}
+		return false
+	}
+	if protected(setup("")) {
+		t.Error("with no saved tally, big should not be protected yet")
+	}
+	if !protected(setup("16")) {
+		t.Error("with a saved tally of 16, the new leader should protect big on its first cycle")
 	}
 }

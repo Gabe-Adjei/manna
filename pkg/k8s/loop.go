@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/record"
 
@@ -31,10 +33,22 @@ type Runner struct {
 	Log      *slog.Logger
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
+	// Metrics, if not nil, counts cycles, binds, evictions and failures.
+	Metrics *Metrics
 
 	// lastReason is the last waiting reason posted per pod, so an event is only
 	// posted when the reason changes rather than every cycle.
 	lastReason map[string]string
+	// restored is set once the saved starvation tally has been loaded.
+	restored bool
+	// saved is the tally last written to pods, per job, to write only changes.
+	saved map[string]int64
+}
+
+// tallyKeeper is a policy whose starvation tally can be saved and restored.
+type tallyKeeper interface {
+	Skipped() map[string]int64
+	RestoreSkipped(map[string]int64)
 }
 
 // Result summarizes one cycle, for logs and tests.
@@ -47,10 +61,12 @@ func (r *Runner) Run(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
+		start := time.Now()
 		res, err := r.Cycle(ctx)
 		if ctx.Err() != nil {
 			return // stopping: a cycle cut short by shutdown is not a failure
 		}
+		r.Metrics.cycleDone(res, time.Since(start), err)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			r.Log.Error("cycle failed", "err", err)
 		} else if res.Bound > 0 || res.Failed > 0 || res.Evicted > 0 {
@@ -86,6 +102,13 @@ func (r *Runner) Cycle(ctx context.Context) (Result, error) {
 	}
 	work := FindWork(pods, r.SchedulerName)
 	res.Waiting = len(work.Pending) + len(work.Incomplete)
+	tk, keepsTally := r.Policy.(tallyKeeper)
+	if keepsTally && !r.restored {
+		// First cycle of this leader: load the tally the previous one saved.
+		tk.RestoreSkipped(work.Skipped)
+		r.saved = work.Skipped
+		r.restored = true
+	}
 	for id, reason := range work.Incomplete {
 		r.explain(byKey[id], reason)
 	}
@@ -122,7 +145,39 @@ func (r *Runner) Cycle(ctx context.Context) (Result, error) {
 	for id, reason := range d.Pending {
 		r.explain(byKey[id], reason)
 	}
+	if keepsTally {
+		r.saveTally(ctx, tk.Skipped(), work, byKey)
+	}
 	return res, nil
+}
+
+// saveTally writes each waiting job's starvation tally onto its waiting pods when it
+// has changed since it was last written, so a new leader can restore it.
+func (r *Runner) saveTally(ctx context.Context, tally map[string]int64, work Work, pods map[string]*corev1.Pod) {
+	if r.saved == nil {
+		r.saved = map[string]int64{}
+	}
+	for jobID, gpus := range tally {
+		job := work.Jobs[jobID]
+		if job == nil || r.saved[jobID] == gpus {
+			continue
+		}
+		patch := []byte(fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`, SkippedAnn, strconv.FormatInt(gpus, 10)))
+		ok := true
+		for _, t := range job.Tasks {
+			p := pods[t.ID]
+			if p == nil || !Waiting(p, r.SchedulerName) {
+				continue
+			}
+			if _, err := r.Client.CoreV1().Pods(p.Namespace).Patch(ctx, p.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+				ok = false
+				r.Log.Warn("saving tally failed", "pod", t.ID, "err", err)
+			}
+		}
+		if ok {
+			r.saved[jobID] = gpus
+		}
+	}
 }
 
 // evict asks Kubernetes to stop pod p through the eviction API, which respects pod

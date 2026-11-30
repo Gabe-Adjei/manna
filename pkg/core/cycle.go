@@ -507,6 +507,22 @@ func (sc *Scheduler) tally(started, waiting []*Gang, shares map[string]TeamShare
 	}
 }
 
+// Skipped returns a copy of the starvation tally: per waiting job, the GPUs of newer
+// jobs that started ahead of it. A real cluster saves it on the job so a new leader
+// can restore it (see RestoreSkipped).
+func (sc *Scheduler) Skipped() map[string]int64 { return maps.Clone(sc.skipped) }
+
+// RestoreSkipped loads a tally saved earlier, for example by a previous leader. A
+// job's tally only ever goes up this way: the larger of the two values is kept.
+func (sc *Scheduler) RestoreSkipped(saved map[string]int64) {
+	for id, gpus := range saved {
+		if sc.skipped == nil {
+			sc.skipped = map[string]int64{}
+		}
+		sc.skipped[id] = max(sc.skipped[id], gpus)
+	}
+}
+
 // forgetStarted drops tallies of jobs that are no longer waiting.
 func (sc *Scheduler) forgetStarted(gangs []*Gang) {
 	if len(sc.skipped) == 0 {
