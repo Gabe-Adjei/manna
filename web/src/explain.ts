@@ -92,6 +92,12 @@ export function needs(j: JobView): string {
 
 /** "dgx-a1" -> "Machine A1". */
 export const machineName = (node: string) => `Machine ${node.replace(/^dgx-/, '').toUpperCase()}`
+/** ["dgx-a1"] -> "Machine A1"; ["dgx-a1", "dgx-b1", "dgx-b2"] -> "Machines A1, B1 and B2". */
+export function machinesPhrase(nodes: string[]): string {
+  const short = nodes.map((n) => n.replace(/^dgx-/, '').toUpperCase())
+  if (short.length === 1) return `Machine ${short[0]}`
+  return `Machines ${short.slice(0, -1).join(', ')} and ${short[short.length - 1]}`
+}
 /** "rack-a" -> "Rack A". */
 export const rackName = (rack: string) => `Rack ${rack.replace(/^rack-/, '').toUpperCase()}`
 
@@ -101,13 +107,17 @@ export function statusText(j: JobView): string {
     case 'waiting': return `Arrives at step ${j.arrival}`
     case 'pending': return 'Waiting for GPUs'
     case 'partial': return `Stuck: ${j.placed} of ${j.pods} parts placed`
-    case 'running': return 'Running'
+    case 'running': return j.speed ? `Running at ${Math.round(j.speed * 100)}% speed` : 'Running'
     case 'done': return 'Finished'
   }
 }
 
 /** Turns the scheduler's kube-style reason into a sentence anyone can read. */
 export function whyText(j: JobView): string {
+  if (j.state === 'running' && j.speed) {
+    return `Its parts are split across ${j.racks?.length ?? 2} racks, so every training step waits on ` +
+      'the slower links between racks.'
+  }
   if (j.state === 'partial') {
     const left = j.pods - j.placed
     return `Its ${plural(j.placed, 'placed part')} ${j.placed === 1 ? 'holds' : 'hold'} GPUs but ${j.placed === 1 ? 'does' : 'do'} no work ` +
@@ -123,7 +133,7 @@ export function whyText(j: JobView): string {
         'where its parts talk to each other faster.'
     } else if (j.pods > 1) {
       text = `Waits until all ${j.pods} parts fit at the same time` +
-        (fit ? ` (only ${fit[1]} would fit now)` : '') +
+        (fit ? (fit[1] === '0' ? ' (none would fit now)' : ` (only ${fit[1]} would fit now)`) : '') +
         '. It holds no GPUs while it waits, so nothing is wasted.'
     } else {
       text = `Needs ${plural(j.gpus, 'GPU')} on one machine. Waiting for room.`
@@ -133,7 +143,7 @@ export function whyText(j: JobView): string {
     const holding = r.match(/Holding ([\w, -]+) for it\./)
     const heldFor = r.match(/([\w, -]+) held for ([\w-]+)\./)
     if (holding) {
-      text += ` It has waited while newer jobs went ahead, so ${holding[1].split(', ').map(machineName).join(' and ')} ` +
+      text += ` It has waited while newer jobs went ahead, so ${machinesPhrase(holding[1].split(', '))} ` +
         'are being saved for it: nothing new starts there until it fits.'
     } else if (r.includes('Protected:')) {
       text += ' It has waited while newer jobs went ahead, so it is first in line.'
@@ -250,6 +260,21 @@ export function narrate(frame: Frame): Narration {
 
   if (frame.policy === 'gpu-scheduler' && pending.some((j) => j.pods > 1) && m.strandedGPUs === 0) {
     details.push('Waiting jobs hold no GPUs until all of their parts can start together, so nothing is wasted.')
+  }
+  const slowed = running.filter((j) => j.speed)
+  if (slowed.length) {
+    details.push(
+      `${list(slowed.map((j) => j.id))} ${slowed.length === 1 ? 'has its' : 'have their'} parts split across ` +
+        `racks, so ${slowed.length === 1 ? 'it runs' : 'they run'} slower.`,
+    )
+  }
+  const heldFor = [...new Set(frame.nodes.map((n) => n.heldFor).filter((h): h is string => !!h))]
+  if (heldFor.length) {
+    const machines = frame.nodes.filter((n) => n.heldFor).map((n) => n.name)
+    details.push(
+      `${machinesPhrase(machines)} ${machines.length === 1 ? 'is' : 'are'} being saved for "${heldFor[0]}", which ` +
+        'has waited while newer jobs went ahead. Nothing new starts there until it fits.',
+    )
   }
   if (tone === 'bad' && running.length) {
     details.push(`Meanwhile ${plural(running.length, 'job is', 'jobs are')} running on ${m.activeGPUs} GPUs.`)

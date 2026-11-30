@@ -6,7 +6,7 @@ import type { Frame, PolicyInfo, ScenarioInfo, Summary } from './types'
 interface GpuSimApi {
   scenarios(): string
   policies(): string
-  create(scenario: string, policy: string, seed: number, mixedJobs: number): string
+  create(scenario: string, policy: string, seed: number, mixedJobs: number, rackPenalty?: number): string
   step(id: number): string
   summary(id: number): string
   dispose(id: number): void
@@ -59,8 +59,9 @@ export class Sim {
   policies(): PolicyInfo[] {
     return parse<PolicyInfo[]>(this.api.policies())
   }
-  create(scenario: string, policy: string, seed: number, mixedJobs: number): Run {
-    return new Run(this.api, parse<{ id: number }>(this.api.create(scenario, policy, seed, mixedJobs)).id)
+  /** Starts a run. rackPenalty is how much slower a job split across racks runs (0 = no slowdown). */
+  create(scenario: string, policy: string, seed: number, mixedJobs: number, rackPenalty = 0): Run {
+    return new Run(this.api, parse<{ id: number }>(this.api.create(scenario, policy, seed, mixedJobs, rackPenalty)).id)
   }
 }
 

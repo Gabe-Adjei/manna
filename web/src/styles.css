@@ -330,3 +330,13 @@ td .badge { white-space: nowrap; }
 .narrator.compact .narrator-head { font-size: 15px; }
 .narrator.compact p { font-size: 13px; }
 .lane-chart-legend { margin: 12px 0 0; }
+
+/* Machines saved for a protected job, and jobs slowed by being split across racks */
+.swatch.saved, .gpu.saved {
+  background: repeating-linear-gradient(45deg, var(--free-cell) 0 3px, var(--accent-wash) 3px 6px);
+  outline: 1.5px dashed var(--active); outline-offset: -1.5px;
+}
+.node.held { border-color: var(--active); box-shadow: inset 0 0 0 1px var(--active); }
+.held-tag { font-size: 11px; font-weight: 600; color: var(--active); margin: -2px 0 6px; }
+.gpu.active.slow { background: repeating-linear-gradient(90deg, var(--active) 0 6px, color-mix(in srgb, var(--active) 70%, var(--surface)) 6px 9px); }
+.seg-label { align-self: center; font-size: 12px; color: var(--ink-2); padding: 0 8px; border-right: 1px solid var(--ring); }

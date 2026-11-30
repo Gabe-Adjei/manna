@@ -22,6 +22,9 @@ interface Row {
 
 // total is how many jobs are in the story.
 const total = (l: LaneScore) => (l.frame.jobs ?? []).length
+// splitNow counts running multi-machine jobs with parts in more than one rack.
+const splitNow = (l: LaneScore) =>
+  (l.frame.jobs ?? []).filter((j) => j.state === 'running' && j.pods > 1 && (j.racks?.length ?? 0) > 1).length
 // Summary.neverRan counts jobs not yet started, including ones still to arrive.
 const started = (l: LaneScore) => !!l.summary && l.summary.jobs - l.summary.neverRan > 0
 
@@ -39,6 +42,13 @@ const ROWS: Row[] = [
     help: 'GPUs reserved by a job that cannot run yet',
     value: (l) => l.frame.metrics.strandedGPUs,
     show: (l) => String(l.frame.metrics.strandedGPUs),
+    better: 'lower',
+  },
+  {
+    label: 'Jobs split across racks now',
+    help: 'running multi-machine jobs whose parts are in more than one rack (slower when the slowdown is on)',
+    value: (l) => splitNow(l),
+    show: (l) => String(splitNow(l)),
     better: 'lower',
   },
   {

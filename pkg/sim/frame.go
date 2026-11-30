@@ -23,6 +23,9 @@ type NodeView struct {
 	Name string   `json:"name"`
 	Rack string   `json:"rack"`
 	GPUs []string `json:"gpus"` // job ID per device, "" if free
+	// HeldFor is the job this machine is being saved for, if the scheduler is
+	// holding it for a protected job; nothing new starts on it meanwhile.
+	HeldFor string `json:"heldFor,omitempty"`
 }
 
 // JobView is one job as the UI lists it.
@@ -82,7 +85,7 @@ func (e *Engine) frame(events []Event) Frame {
 				owners[i] = e.taskJob[task].spec.ID
 			}
 		}
-		f.Nodes = append(f.Nodes, NodeView{Name: n.Node.Name, Rack: n.Node.Rack, GPUs: owners})
+		f.Nodes = append(f.Nodes, NodeView{Name: n.Node.Name, Rack: n.Node.Rack, GPUs: owners, HeldFor: e.held[n.Node.Name]})
 		free := n.Free().GPU
 		m.TotalGPUs += n.Node.Capacity.GPU
 		m.FreeGPUs += free

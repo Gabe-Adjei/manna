@@ -25,6 +25,9 @@ export function GridLegend() {
         <span title="Free, but on a machine that is partly busy, so a big part needing a whole machine cannot use it">
           <i className="swatch fragmented" aria-hidden />Free, but scattered
         </span>
+        <span title="Free, but being saved for a job that has waited too long; nothing new starts on this machine">
+          <i className="swatch saved" aria-hidden />Saved for a waiting job
+        </span>
       </div>
     </>
   )
@@ -48,20 +51,23 @@ export function ClusterGrid({ frame, hoveredJob, onHoverJob }: Props) {
               const used = n.gpus.filter(Boolean).length
               const partlyUsed = used > 0 && used < n.gpus.length
               return (
-                <div className="node" key={n.name}>
+                <div className={`node${n.heldFor ? ' held' : ''}`} key={n.name}>
                   <div className="node-head">
                     <span className="node-name">{machineName(n.name)}</span>
                     <span className="muted tnum">{n.gpus.length - used} free</span>
                   </div>
+                  {n.heldFor && <div className="held-tag">Saved for "{n.heldFor}"</div>}
                   <div className="gpus">
                     {n.gpus.map((jobId, i) => {
                       const job = jobId ? jobs.get(jobId) : undefined
                       const cls = !jobId
-                        ? partlyUsed ? 'gpu fragmented' : 'gpu free'
-                        : job?.state === 'running' ? 'gpu active' : 'gpu stranded'
+                        ? n.heldFor ? 'gpu saved' : partlyUsed ? 'gpu fragmented' : 'gpu free'
+                        : job?.state === 'running' ? `gpu active${job.speed ? ' slow' : ''}` : 'gpu stranded'
                       const label = jobId
                         ? `${machineName(n.name)}, GPU ${i + 1}: used by "${jobId}" (${job ? statusText(job) : 'unknown'})`
-                        : `${machineName(n.name)}, GPU ${i + 1}: free${partlyUsed ? ', but this machine is partly busy' : ''}`
+                        : n.heldFor
+                          ? `${machineName(n.name)}, GPU ${i + 1}: free, saved for "${n.heldFor}"`
+                          : `${machineName(n.name)}, GPU ${i + 1}: free${partlyUsed ? ', but this machine is partly busy' : ''}`
                       return (
                         <div
                           key={i}

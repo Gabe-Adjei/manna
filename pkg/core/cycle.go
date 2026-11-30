@@ -161,6 +161,12 @@ func (sc *Scheduler) Schedule(snap *Snapshot, pending []*Task, jobs map[string]*
 			d.Pending[t.ID] = reason
 		}
 	}
+	if held != nil {
+		d.Held = make(map[string]string, len(held))
+		for n := range held {
+			d.Held[n] = protected.Job.ID
+		}
+	}
 	sc.tally(started, waiting)
 	return d
 }

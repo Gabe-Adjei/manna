@@ -76,6 +76,8 @@ export default function App() {
   const [lanes, setLanes] = useState<Lane[]>([])
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(4)
+  // How much slower a job runs when its parts are split across racks (0 = no slowdown).
+  const [rackPenalty, setRackPenalty] = useState(0)
   const [hoveredJob, setHoveredJob] = useState<string | null>(null)
   const [detailLane, setDetailLane] = useState(LANE_POLICIES[LANE_POLICIES.length - 1])
   const [runError, setRunError] = useState<string | null>(null)
@@ -113,7 +115,7 @@ export default function App() {
     setPlaying(false)
     setLanes([])
     try {
-      runsRef.current = lanePolicies.map((p) => sim.create(scenario, p, seed, mixedJobs))
+      runsRef.current = lanePolicies.map((p) => sim.create(scenario, p, seed, mixedJobs, rackPenalty))
       // Step 0: arrivals and the first scheduling decision.
       lanesRef.current = runsRef.current.map((r, i) => advance(r, null, lanePolicies[i]))
       for (let i = 0; i < fastForward.current && !lanesRef.current.every(laneFinished); i++) {
@@ -124,7 +126,7 @@ export default function App() {
     } catch (e) {
       setRunError(String(e))
     }
-  }, [sim, lanePolicies, scenario, seed, mixedJobs])
+  }, [sim, lanePolicies, scenario, seed, mixedJobs, rackPenalty])
 
   useEffect(reset, [reset])
   useEffect(() => () => runsRef.current.forEach((r) => r.dispose()), [])
@@ -217,6 +219,16 @@ export default function App() {
               <button key={s.value} role="radio" aria-checked={speed === s.value}
                 className={speed === s.value ? 'on' : undefined} onClick={() => setSpeed(s.value)}>
                 {s.label}
+              </button>
+            ))}
+          </div>
+          <div className="seg" role="radiogroup" aria-label="Cross-rack slowdown"
+            title="When on, a job whose parts are split across racks runs at 80% speed, because its parts talk over slower links">
+            <span className="seg-label">Split-rack slowdown</span>
+            {([[0, 'Off'], [0.2, '20%']] as const).map(([v, text]) => (
+              <button key={v} role="radio" aria-checked={rackPenalty === v}
+                className={rackPenalty === v ? 'on' : undefined} onClick={() => setRackPenalty(v)}>
+                {text}
               </button>
             ))}
           </div>

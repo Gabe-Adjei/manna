@@ -21,6 +21,9 @@ type Decision struct {
 	Evictions []string `json:"evictions"`
 	// Pending explains, per task left unplaced, why.
 	Pending map[string]string `json:"pending"`
+	// Held maps machines being saved for a protected gang to that gang's job ID.
+	// Nothing new starts on them this cycle. Empty when no machines are held.
+	Held map[string]string `json:"held,omitempty"`
 }
 
 // Policy is a scheduling algorithm. Schedule must not modify snap; it may Clone it.

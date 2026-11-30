@@ -14,6 +14,7 @@ export interface NodeView {
   name: string // e.g. "dgx-a1"
   rack: string // e.g. "rack-a"
   gpus: string[] // job ID per GPU, "" if free
+  heldFor?: string // job this machine is being saved for (starvation protection); nothing new starts here
 }
 
 /** One job, as of the latest step. */

@@ -94,6 +94,8 @@ type Engine struct {
 	crossRackPenalty float64
 	// stuck is set when the run can never progress again (see Stuck).
 	stuck bool
+	// held is the latest decision's machines saved for a protected job, for the frame.
+	held map[string]string
 }
 
 // Stuck reports whether the run can never progress again: jobs are left, none is
@@ -242,6 +244,7 @@ func (e *Engine) Step() Frame {
 	}
 	e.snap.Now = e.now
 	d := e.policy.Schedule(e.snap, pending, jobs)
+	e.held = d.Held
 
 	// 3. Evictions, then bindings.
 	for _, id := range d.Evictions {

@@ -98,7 +98,7 @@ func main() {
 		// create(scenario, policy, seed, mixedJobs) -> {id}
 		"create": js.FuncOf(func(_ js.Value, args []js.Value) any {
 			if len(args) < 4 {
-				return errJSON(fmt.Errorf("create(scenario, policy, seed, mixedJobs)"))
+				return errJSON(fmt.Errorf("create(scenario, policy, seed, mixedJobs[, rackPenalty])"))
 			}
 			seed := uint64(args[2].Int())
 			sc, err := scenario(args[0].String(), seed, args[3].Int())
@@ -112,6 +112,12 @@ func main() {
 			e, err := sim.New(sc.Nodes, sc.Jobs, p)
 			if err != nil {
 				return errJSON(err)
+			}
+			// Optional 5th argument: how much slower jobs split across racks run.
+			if len(args) >= 5 && args[4].Type() == js.TypeNumber {
+				if err := e.SetCrossRackPenalty(args[4].Float()); err != nil {
+					return errJSON(err)
+				}
 			}
 			id := nextID
 			nextID++

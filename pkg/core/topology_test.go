@@ -162,3 +162,22 @@ func TestWaitForRackSkipsGangsBiggerThanARack(t *testing.T) {
 		t.Errorf("bindings = %v, want all 3 pods placed across racks", d.Bindings)
 	}
 }
+
+// The decision reports held machines as data, not only in the reason text, so the
+// simulator and dashboard can show them.
+func TestDecisionReportsHeldMachines(t *testing.T) {
+	snap := NewSnapshot(rackedNodes())
+	running(t, snap, "old1", "n1", 2, -5)
+	running(t, snap, "new2", "n2", 8, 5)
+	running(t, snap, "old3", "n3", 1, -5)
+	running(t, snap, "old4", "n4", 3, -5)
+	var seq int64
+	g, gT := gang("big", 2, 8, 0, 0, &seq)
+	d := (&Scheduler{Trigger: TriggerNewerRunning}).Schedule(snap, gT, map[string]*Job{"big": g})
+	if len(d.Held) != 2 || d.Held["n3"] != "big" || d.Held["n4"] != "big" {
+		t.Errorf("held = %v, want n3 and n4 held for big", d.Held)
+	}
+	if d := NewScheduler().Schedule(NewSnapshot(rackedNodes()), gT, map[string]*Job{"big": g}); d.Held != nil {
+		t.Errorf("held = %v, want nothing held when big fits", d.Held)
+	}
+}
