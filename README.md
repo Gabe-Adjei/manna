@@ -5,6 +5,11 @@ awareness, GPU bin-packing, and hierarchical fair-share queues with reclaim.
 
 Status: Phases 1-6 complete. The scheduler (gang scheduling, starvation protection, GPU bin-packing, rack topology, fair share between teams, gang-aware preemption with reclaim) is benchmarked against the default scheduler (`go run ./cmd/gpusim -bench`), compared side by side in the dashboard, and runs inside a Kubernetes cluster with leader election. See [docs/PLAN.md](docs/PLAN.md) for the design.
 
+**Results:** on realistic busy days jobs wait 21-31% less than with the default
+scheduler and no GPU is ever stranded; a team flooding the cluster can no longer lock
+others out (1 tick instead of 353). Every number, how to reproduce it, and the
+assumptions behind it are in [RESULTS.md](RESULTS.md).
+
 ## Quick start
 
 Needs Go 1.27+, Docker, kind and kubectl.
