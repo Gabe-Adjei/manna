@@ -91,8 +91,17 @@ func (s *Snapshot) TotalCapacity() Resources {
 	return r
 }
 
-// Assign places t on the named node, taking the lowest-numbered free GPUs.
-func (s *Snapshot) Assign(t *Task, node string) error {
+// Assign places t on the named node, taking the lowest-numbered free GPUs. It
+// fails if t does not fit: use it when deciding where pods go.
+func (s *Snapshot) Assign(t *Task, node string) error { return s.place(t, node, true) }
+
+// Record notes that t is already running on the named node, without checking that
+// it fits: use it when reading a real cluster, where pods are wherever they are
+// (system pods, other schedulers' pods, overcommitted CPU). GPUs beyond the node's
+// count are still counted in Used, so the node simply shows as full.
+func (s *Snapshot) Record(t *Task, node string) error { return s.place(t, node, false) }
+
+func (s *Snapshot) place(t *Task, node string, check bool) error {
 	n := s.byName[node]
 	if n == nil {
 		return fmt.Errorf("assign %s: unknown node %q", t.ID, node)
@@ -100,7 +109,7 @@ func (s *Snapshot) Assign(t *Task, node string) error {
 	if _, dup := s.placements[t.ID]; dup {
 		return fmt.Errorf("assign %s: already placed", t.ID)
 	}
-	if ok, reason := CheckFit(n, t); !ok {
+	if ok, reason := CheckFit(n, t); check && !ok {
 		return fmt.Errorf("assign %s to %s: %s", t.ID, node, reason)
 	}
 	devs := make([]int, 0, t.Request.GPU)

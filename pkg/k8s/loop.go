@@ -1,0 +1,159 @@
+package k8s
+
+// The scheduling loop: read the cluster, run one cycle of the scheduler, and carry
+// out its decision by binding pods and posting events.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/record"
+
+	"github.com/gabeadjei/gpu-scheduler/pkg/core"
+)
+
+// Runner drives a core.Policy against a real cluster.
+type Runner struct {
+	Client        kubernetes.Interface
+	SchedulerName string
+	// Policy is kept from cycle to cycle, so it keeps its memory (the starvation
+	// tally, nominated gangs) between cycles.
+	Policy   core.Policy
+	Recorder record.EventRecorder
+	Log      *slog.Logger
+	// Now returns the current time; tests replace it.
+	Now func() time.Time
+
+	// lastReason is the last waiting reason posted per pod, so an event is only
+	// posted when the reason changes rather than every cycle.
+	lastReason map[string]string
+}
+
+// Result summarizes one cycle, for logs and tests.
+type Result struct {
+	Waiting, Bound, Failed int
+	Evictions              []string // decided but not yet carried out (step 4)
+}
+
+// Run calls Cycle every interval until ctx is done.
+func (r *Runner) Run(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		res, err := r.Cycle(ctx)
+		if ctx.Err() != nil {
+			return // stopping: a cycle cut short by shutdown is not a failure
+		}
+		if err != nil && !errors.Is(err, context.Canceled) {
+			r.Log.Error("cycle failed", "err", err)
+		} else if res.Bound > 0 || res.Failed > 0 || len(res.Evictions) > 0 {
+			r.Log.Info("cycle", "waiting", res.Waiting, "bound", res.Bound, "failed", res.Failed, "evictions", len(res.Evictions))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Cycle reads the cluster, asks the policy what to do, and binds the pods it placed.
+// A waiting pod gets an event when its reason changes.
+func (r *Runner) Cycle(ctx context.Context) (Result, error) {
+	var res Result
+	nodes, pods, err := List(ctx, r.Client)
+	if err != nil {
+		return res, err
+	}
+	snap, errs := BuildSnapshot(nodes, pods)
+	for _, e := range errs {
+		r.Log.Warn("snapshot", "err", e)
+	}
+	snap.Now = r.now().Unix()
+
+	byKey := make(map[string]*corev1.Pod, len(pods))
+	for _, p := range pods {
+		byKey[PodKey(p)] = p
+	}
+	work := FindWork(pods, r.SchedulerName)
+	res.Waiting = len(work.Pending) + len(work.Incomplete)
+	for id, reason := range work.Incomplete {
+		r.explain(byKey[id], reason)
+	}
+	r.forgetGone(byKey)
+	if len(work.Pending) == 0 {
+		return res, nil
+	}
+
+	d := r.Policy.Schedule(snap, work.Pending, work.Jobs)
+	for _, b := range d.Bindings {
+		p := byKey[b.TaskID]
+		if err := r.bind(ctx, p, b.Node); err != nil {
+			res.Failed++
+			r.Log.Error("bind failed", "pod", b.TaskID, "node", b.Node, "err", err)
+			r.Recorder.Eventf(p, corev1.EventTypeWarning, "FailedBinding", "Binding to %s failed: %v", b.Node, err)
+			continue
+		}
+		res.Bound++
+		delete(r.lastReason, b.TaskID)
+		r.Recorder.Eventf(p, corev1.EventTypeNormal, "Scheduled", "Placed on %s by %s", b.Node, r.SchedulerName)
+	}
+	for id, reason := range d.Pending {
+		r.explain(byKey[id], reason)
+	}
+	if len(d.Evictions) > 0 {
+		res.Evictions = d.Evictions
+		r.Log.Warn("evictions decided but not carried out yet", "pods", d.Evictions)
+	}
+	return res, nil
+}
+
+// bind places pod p on node through the Kubernetes binding API, as any scheduler does.
+func (r *Runner) bind(ctx context.Context, p *corev1.Pod, node string) error {
+	if p == nil {
+		return fmt.Errorf("pod no longer exists")
+	}
+	return r.Client.CoreV1().Pods(p.Namespace).Bind(ctx, &corev1.Binding{
+		ObjectMeta: metav1.ObjectMeta{Namespace: p.Namespace, Name: p.Name, UID: p.UID},
+		Target:     corev1.ObjectReference{Kind: "Node", Name: node},
+	}, metav1.CreateOptions{})
+}
+
+// explain posts a FailedScheduling event with the scheduler's reason, the event
+// kubectl describe shows for a waiting pod, unless it is the same as last time.
+func (r *Runner) explain(p *corev1.Pod, reason string) {
+	if p == nil || reason == "" {
+		return
+	}
+	if r.lastReason == nil {
+		r.lastReason = map[string]string{}
+	}
+	key := PodKey(p)
+	if r.lastReason[key] == reason {
+		return
+	}
+	r.lastReason[key] = reason
+	r.Recorder.Event(p, corev1.EventTypeWarning, "FailedScheduling", reason)
+}
+
+// forgetGone drops remembered reasons of pods that no longer exist.
+func (r *Runner) forgetGone(pods map[string]*corev1.Pod) {
+	for key := range r.lastReason {
+		if _, ok := pods[key]; !ok {
+			delete(r.lastReason, key)
+		}
+	}
+}
+
+func (r *Runner) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
