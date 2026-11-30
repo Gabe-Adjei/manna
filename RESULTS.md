@@ -3,7 +3,7 @@
 Manna compared with the default Kubernetes scheduler on a simulated 32-GPU
 cluster (4 machines × 8 H100s, 2 racks) and on a real Kubernetes cluster (kind, with
 emulated GPUs). Every number here can be reproduced with the commands in
-[Reproducing](#reproducing). Measured at commit `132c366`.
+[Reproducing](#reproducing). Measured at commit `74ddff7`.
 
 ## Summary
 
