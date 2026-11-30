@@ -16,10 +16,12 @@ export interface StoryCopy {
 export const STORIES: Record<string, StoryCopy> = {
   deadlock: {
     title: 'Two jobs block each other',
-    blurb: 'Two big jobs each grab half the GPUs. Neither can start, so both wait forever.',
+    blurb: 'Two big jobs arrive with their pods created alternately, each grabs half the GPUs, and neither can start.',
     watch:
       'Press Play. Within a few steps every GPU turns orange: both jobs have reserved GPUs, ' +
-      'but neither has all the parts it needs. Nothing ever moves again.',
+      'but neither has all the parts it needs. Nothing ever moves again. (This happens when pods ' +
+      'are created one at a time by several creators, as training operators do; with plain ' +
+      'Kubernetes Jobs, one job runs and the other strands some GPUs. Checked on a real cluster.)',
     watchOurs:
       'No orange at all. Our scheduler sees that both jobs cannot fit at once, so it runs ' +
       '"train-a" whole, then "train-b" when it finishes. Both are done by step 40.',

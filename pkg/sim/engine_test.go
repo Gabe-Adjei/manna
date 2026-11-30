@@ -26,7 +26,7 @@ func scenario(t *testing.T, name string) sim.Scenario {
 // engine builds a simulator for s driven by the default-scheduler baseline.
 func engine(t *testing.T, s sim.Scenario) *sim.Engine {
 	t.Helper()
-	e, err := sim.New(s.Nodes, s.Jobs, baseline.NewKubeDefault(1))
+	e, err := sim.NewForScenario(s, baseline.NewKubeDefault(1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +163,34 @@ func TestFinishedRunIsNotStuck(t *testing.T) {
 	for _, r := range e.JobResults() {
 		if r.Wait < 0 || r.StartRacks < 1 {
 			t.Errorf("%s: %+v; want a wait and the racks it started on", r.ID, r)
+		}
+	}
+}
+
+// The baseline model must behave like the real default scheduler. Checked on a kind
+// cluster (hack/validate-baseline.sh): two 3x8 Jobs submitted together do not
+// deadlock, because the Job controller creates one job's pods after the other's, so
+// one job runs and the other strands 8 GPUs. Created alternately, they deadlock.
+func TestBaselineMatchesTheRealClusterOnSimultaneousJobs(t *testing.T) {
+	s := scenario(t, "deadlock")
+	for _, tc := range []struct {
+		interleaved      bool
+		running, partial int
+		stranded         int64
+	}{
+		{interleaved: false, running: 1, partial: 1, stranded: 8},
+		{interleaved: true, running: 0, partial: 2, stranded: 32},
+	} {
+		s.InterleavedPods = tc.interleaved
+		e, err := sim.NewForScenario(s, baseline.NewKubeDefault(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := e.Step()
+		m := f.Metrics
+		if m.RunningJobs != tc.running || m.PartialJobs != tc.partial || m.StrandedGPUs != tc.stranded {
+			t.Errorf("interleaved=%v: %+v; want %d running, %d half-placed, %d GPUs stranded",
+				tc.interleaved, m, tc.running, tc.partial, tc.stranded)
 		}
 	}
 }

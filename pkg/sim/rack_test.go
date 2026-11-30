@@ -93,7 +93,7 @@ func near(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
 func TestEvictionCostLosesRecentWork(t *testing.T) {
 	s := scenario(t, "urgent")
 	run := func(cost int64) sim.Summary {
-		e, err := sim.New(s.Nodes, s.Jobs, core.NewScheduler())
+		e, err := sim.NewForScenario(s, core.NewScheduler())
 		if err != nil {
 			t.Fatal(err)
 		}

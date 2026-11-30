@@ -5,8 +5,9 @@ CLUSTER   ?= gpu-sched
 IMG       ?= gpu-scheduler:dev
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS   := -s -w -X main.version=$(VERSION)
+TRIALS    ?= 5
 
-.PHONY: all build test vet fmt lint docker-build kind-up kind-down fake-gpus kind-load deploy undeploy demos gpus wasm web-deps web-dev web-build clean
+.PHONY: all build test vet fmt lint docker-build kind-up kind-down fake-gpus kind-load deploy undeploy demos validate gpus wasm web-deps web-dev web-build clean
 
 # Everything CI checks: formatting and vet, tests, then build.
 all: lint test build
@@ -64,6 +65,11 @@ demos:
 	CLUSTER=$(CLUSTER) ./hack/demo-topology.sh
 	CLUSTER=$(CLUSTER) ./hack/demo-binpack.sh
 	CLUSTER=$(CLUSTER) ./hack/demo-reclaim.sh
+
+# Run the simulator's failure stories through the real default scheduler in kind and
+# compare with what the baseline model predicts. TRIALS sets the repeats.
+validate:
+	CLUSTER=$(CLUSTER) TRIALS=$(TRIALS) ./hack/validate-baseline.sh
 
 # Remove the scheduler from the kind cluster.
 undeploy:

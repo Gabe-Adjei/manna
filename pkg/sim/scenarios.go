@@ -48,6 +48,9 @@ type Scenario struct {
 	Description string       `json:"description"`
 	Nodes       []*core.Node `json:"-"`
 	Jobs        []JobSpec    `json:"jobs"`
+	// InterleavedPods creates same-tick arrivals' pods alternately (see
+	// Engine.SetInterleavedPods). Off means each job's pods are created together.
+	InterleavedPods bool `json:"interleavedPods,omitempty"`
 }
 
 // job is shorthand for a JobSpec with pods identical pods of gpusPerPod GPUs each.
@@ -61,9 +64,12 @@ func Scenarios() []Scenario {
 		{
 			Name:  "deadlock",
 			Title: "Two training jobs, one deadlock",
-			Description: "Two 24-GPU jobs arrive together on a 32-GPU cluster. Their pods are created " +
-				"interleaved, each job grabs half the nodes, and neither can ever finish placing.",
-			Nodes: DGXCluster(2, 2),
+			Description: "Two 24-GPU jobs arrive together on a 32-GPU cluster, their pods created " +
+				"alternately, as a training operator or several users creating pods at once would. " +
+				"Each job grabs half the nodes and neither can ever finish placing. (With plain " +
+				"Kubernetes Jobs, which create one job's pods after the other's, one job runs instead.)",
+			InterleavedPods: true,
+			Nodes:           DGXCluster(2, 2),
 			Jobs: []JobSpec{
 				job("train-a", "team-a", 0, 3, 8, 20),
 				job("train-b", "team-b", 0, 3, 8, 20),

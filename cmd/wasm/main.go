@@ -109,7 +109,7 @@ func main() {
 			if err != nil {
 				return errJSON(err)
 			}
-			e, err := sim.New(sc.Nodes, sc.Jobs, p)
+			e, err := sim.NewForScenario(sc, p)
 			if err != nil {
 				return errJSON(err)
 			}

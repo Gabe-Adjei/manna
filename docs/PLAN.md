@@ -187,21 +187,21 @@ Benchmark, reproducible with
 
 | Load | Scheduler | Never ran | Stuck days | Avg wait | Small-job avg | 32-GPU avg | 32-GPU worst |
 |---|---|---|---|---|---|---|---|
-| 85% | default kube-scheduler | 0 | 0/16 | 291 | 253 | 419 | 2193 |
+| 85% | default kube-scheduler | 0 | 0/16 | 290 | 252 | 419 | 2159 |
 | 85% | ours, snapshot trigger | 0 | 0/16 | 220 | 188 | 398 | 1762 |
 | 85% | **ours, tally trigger** | 0 | 0/16 | **201** | **171** | **348** | **1554** |
-| 95% | default kube-scheduler | **267 of 4800** | **2/16** | 462* | 402* | 652* | 2742* |
+| 95% | default kube-scheduler | 0 | 0/16 | 462 | 402 | 654 | 2700 |
 | 95% | ours, snapshot trigger | 0 | 0/16 | 372 | 327 | 600 | 2307 |
 | 95% | **ours, tally trigger** | 0 | 0/16 | **338** | **300** | **508** | **2097** |
 
-\* The default scheduler deadlocked on 2 of 16 days at 95% load (two gangs each holding
-part of the cluster, as in the deadlock scenario), and 267 jobs never ran. Wait times
-cover only jobs that started, so its 95% waits look better than reality.
-
-**Correction.** Earlier versions of this table came from one-off scripts that averaged
-only started jobs and did not report jobs that never ran, which hid that deadlock and
-flattered the default scheduler at 95%. `gpusim -bench` now reports "never ran" and
-"stuck days" next to every wait, and the engine stops and flags a deadlocked run.
+**Corrections.** (1) Earlier versions of this table came from one-off scripts that
+averaged only started jobs and did not report jobs that never ran. `gpusim -bench` now
+reports "never ran" and "stuck days" next to every wait, and the engine stops and flags
+a deadlocked run. (2) The default-scheduler rows were then shown deadlocking on 2 of 16
+days at 95% load. Validation on a real cluster (Phase 6) showed that came from the
+model creating same-tick jobs' pods alternately, which the Job controller does not do;
+with pods created job by job, as observed, the default scheduler never got stuck, and
+the rows above are rerun that way. The gpu-scheduler rows are unaffected.
 
 The tally wins at 85% and 95% because it catches a slow trickle of short jobs that
 start and finish before they ever pile up, which a snapshot never sees. At 70% the two
@@ -277,16 +277,17 @@ kube-default,gpu-scheduler-norack,gpu-scheduler-besteffort,gpu-scheduler`
 
 | Load | Scheduler | Avg wait | 32-GPU avg | 32-GPU worst | 2-machine jobs split |
 |---|---|---|---|---|---|
-| 85% | default kube-scheduler | 602 | 832 | 3223 | 67% |
+| 85% | default kube-scheduler | 596 | 816 | 3180 | 68% |
 | 85% | ours, topology off | 434 | 619 | 2583 | 39% |
 | 85% | ours, best-effort topology | 403 | 584 | 2460 | 16% |
 | 85% | **ours, full topology (default)** | **391** | **572** | **2460** | **6%** |
-| 95% | default kube-scheduler | 792* | 1078* | 3957* | 65% |
+| 95% | default kube-scheduler | 804 | 1093 | 3898 | 66% |
 | 95% | ours, topology off | 645 | 833 | 3124 | 35% |
 | 95% | ours, best-effort topology | 609 | 797 | 3017 | 15% |
 | 95% | **ours, full topology (default)** | **598** | **790** | **3017** | **8%** |
 
-\* deadlocked on 2 of 16 days, 257 jobs never ran.
+Default-scheduler rows rerun with job-by-job pod creation (see Phase 6 validation);
+they previously showed deadlocks on 2 of 16 days at 95%, an artifact of the model.
 
 - Best-effort topology does most of the work: splitting falls from ~39% to ~15% and
   average wait improves ~7% at 85%. Waiting for a rack and holding in one rack cut
@@ -458,7 +459,7 @@ gpu-scheduler/
 | 3. Front end ✅ | Go→WASM bridge and `web/` dashboard showing the baseline live | the failure scenarios are visible in a browser |
 | 4. gpu-scheduler policy ✅ | gang, topology, bin-pack, fair share, preemption, added one at a time, each visible side by side | each feature has tests and a visible win in the UI |
 | 5. K8s adapter ✅ | informers, Bind, Evict, Events, leader election, metrics, persist the starvation tally as a gang annotation (4.5) | `kubectl apply -f examples/training-job-32gpu.yaml` → 4 pods Running on one rack |
-| 6. Demos + validation | 4 scripted demos; same workload through the real default scheduler and the baseline model, placements compared | demos pass; baseline model matches the real scheduler |
+| 6. Demos + validation ✅ | 4 scripted demos; same workload through the real default scheduler and the baseline model, placements compared | demos pass; baseline model matches the real scheduler |
 | 7. Results + polish | `gpusim` benchmark vs baseline in RESULTS.md, README, diagram, GitHub Pages deploy, resume bullets | someone else can clone & run in 10 min |
 
 **Why this order.** The baseline comes first because the comparison is the point: the
@@ -510,6 +511,41 @@ over in under a second.
   so a brief partial placement is possible.
 - Taint tolerations are not modeled: a tainted node takes none of our pods.
 - Metrics are hand-written Prometheus text, not the client library.
+
+### Phase 6: demos and validation (done)
+
+**Demos.** `make demos` runs four scripted stories against the scheduler deployed in
+kind (`hack/demo-*.sh`); each narrates, checks its outcome and cleans up, so they are
+also end-to-end tests. All four pass. Two include a live contrast with the real default
+scheduler: given the 4×8 gang with 24 GPUs free it placed 3 pods and stranded 24 GPUs;
+given twelve 1-GPU jobs it spread them 3 per machine. The reclaim demo found a real bug:
+fair share counted CPU-only namespaces (kube-system and the like) as teams, diluting
+every team's share about five ways on a real cluster; only GPU users count now.
+
+**Validating the baseline model** (`hack/validate-baseline.sh`): the simulator's
+failure stories run through the real default scheduler on the kind cluster.
+
+| Story | Model said | Real default scheduler | |
+|---|---|---|---|
+| Stranding: one machine busy, then a 4×8 job | 3 placed, 24 GPUs stranded | 3 placed, 24 stranded | match |
+| Scattering: twelve 1-GPU jobs | 3 per machine | 3, 3, 3, 3 | match |
+| Two 3×8 Jobs submitted together | both half-placed, deadlock | **one job ran, the other stranded 8 GPUs (5 of 5 trials)** | **differed** |
+| Same two jobs, pods created alternately | deadlock | deadlock, 32 GPUs stranded (3 of 3 trials) | match |
+
+The model created the pods of jobs arriving together alternately; the Job controller
+creates one job's pods after the other's, and the default scheduler, which places pods
+oldest first, then finishes one job before starting the next. That made the model
+harsher on the default scheduler than reality, against the rule that it should err in
+the default's favor. Fix: pods are now created job by job, matching what was observed;
+`Scenario.InterleavedPods` keeps alternating creation for the deadlock story, whose
+description says so. Deadlock is real when pods are created one at a time by several
+creators at once (training operators, several users), not with plain Jobs.
+
+Effect on results: average waits barely moved (default scheduler at 85%: 291 → 290),
+but the default scheduler's 2 deadlocked days out of 16 at 95% load disappeared, and
+with them that claim. gpu-scheduler's numbers are unchanged. The headline still holds:
+at 95% load jobs wait 21% less than with the default scheduler (366 vs 462 ticks) with
+more GPU time doing useful work (83.5% vs 80.6%), and nothing stranded.
 
 ### The four demos (what you show in an interview)
 1. **Gang**: submit a 4×8-GPU job onto a cluster with 24 GPUs free → stays Pending with a

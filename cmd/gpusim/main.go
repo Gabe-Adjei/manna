@@ -203,7 +203,7 @@ func (r *row) add(s sim.Summary, results []sim.JobResult, days int) {
 
 // newEngine builds a simulator for one scenario and scheduler, exiting on bad input.
 func newEngine(sc sim.Scenario, p core.Policy, penalty float64) *sim.Engine {
-	e, err := sim.New(sc.Nodes, sc.Jobs, p)
+	e, err := sim.NewForScenario(sc, p)
 	if err != nil {
 		fail(err)
 	}

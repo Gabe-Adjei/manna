@@ -13,7 +13,7 @@ import (
 // gangEngine builds a simulator for s driven by gpu-scheduler.
 func gangEngine(t *testing.T, s sim.Scenario) *sim.Engine {
 	t.Helper()
-	e, err := sim.New(s.Nodes, s.Jobs, core.NewScheduler())
+	e, err := sim.NewForScenario(s, core.NewScheduler())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestPackingFixesFragmentation(t *testing.T) {
 // the inference pods land 3 per machine and no machine has 8 free.
 func TestSpreadStillFragments(t *testing.T) {
 	s := scenario(t, "fragmentation")
-	e, err := sim.New(s.Nodes, s.Jobs, &core.Scheduler{NodeChoice: core.Spread})
+	e, err := sim.NewForScenario(s, &core.Scheduler{NodeChoice: core.Spread})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func teamAvgWait(t *testing.T, e *sim.Engine, team string) int64 {
 func TestFairShareStopsAFloodingTeamLockingOthersOut(t *testing.T) {
 	s := scenario(t, "noisy-neighbor")
 	run := func(p core.Policy) *sim.Engine {
-		e, err := sim.New(s.Nodes, s.Jobs, p)
+		e, err := sim.NewForScenario(s, p)
 		if err != nil {
 			t.Fatal(err)
 		}

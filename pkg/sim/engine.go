@@ -5,8 +5,11 @@
 //   - A job only makes progress while all of its pods are placed (distributed
 //     training blocks at rendezvous until every rank is up). GPUs held by a
 //     partially placed job are "stranded": allocated but doing no work.
-//   - Pods of jobs arriving in the same tick are created round-robin, the way
-//     several job controllers racing each other would create them.
+//   - A job's pods are created together, one job after another, as the Kubernetes
+//     Job controller does (checked on a real cluster: hack/validate-baseline.sh).
+//     SetInterleavedPods creates the pods of jobs arriving in the same tick
+//     alternately instead, as a training operator or several users creating pods
+//     at once would; that is what makes the default scheduler deadlock.
 //   - An evicted job keeps its progress, as if it resumes from a checkpoint,
 //     unless SetEvictionCost says each eviction loses some recent work.
 //   - A job whose pods span several racks can run slower, because every training
@@ -93,12 +96,42 @@ type Engine struct {
 	totals  totals
 	// crossRackPenalty is the share of speed lost per extra rack a job spans.
 	crossRackPenalty float64
+	// interleavedPods creates same-tick arrivals' pods alternately (see SetInterleavedPods).
+	interleavedPods bool
 	// stuck is set when the run can never progress again (see Stuck).
 	stuck bool
 	// evictionCost is the ticks of progress a job loses each time it is evicted.
 	evictionCost int64
 	// held is the latest decision's machines saved for a protected job, for the frame.
 	held map[string]string
+}
+
+// SetInterleavedPods makes the pods of jobs arriving in the same tick be created
+// alternately (pod 0 of each job, then pod 1 of each, ...) rather than one job's
+// pods after another's.
+func (e *Engine) SetInterleavedPods(on bool) { e.interleavedPods = on }
+
+// createPod creates pod i of job j and queues it.
+func (e *Engine) createPod(j *jobRun, i int) {
+	t := &core.Task{
+		ID: fmt.Sprintf("%s-%d", j.spec.ID, i), Job: j.spec.ID, Queue: j.spec.Queue,
+		Priority: j.spec.Priority, Request: j.spec.PerPod, NodeSelector: j.spec.NodeSelector,
+		Created: e.now, Seq: e.seq,
+	}
+	e.seq++
+	j.job.Tasks = append(j.job.Tasks, t)
+	e.taskJob[t.ID] = j
+	e.pending[t.ID] = t
+}
+
+// NewForScenario builds an engine for a scenario with its settings applied.
+func NewForScenario(sc Scenario, p core.Policy) (*Engine, error) {
+	e, err := New(sc.Nodes, sc.Jobs, p)
+	if err != nil {
+		return nil, err
+	}
+	e.SetInterleavedPods(sc.InterleavedPods)
+	return e, nil
 }
 
 // Stuck reports whether the run can never progress again: jobs are left, none is
@@ -226,23 +259,24 @@ func (e *Engine) Step() Frame {
 		j.job = &core.Job{ID: j.spec.ID, Queue: j.spec.Queue, Priority: j.spec.Priority, MinMember: j.spec.Pods, Created: e.now}
 		ev("arrive", j.spec.ID, "", "", fmt.Sprintf("%d pod(s) x %d GPU", j.spec.Pods, j.spec.PerPod.GPU))
 	}
-	for i := 0; len(arriving) > 0; i++ {
-		var still []*jobRun
-		for _, j := range arriving {
-			t := &core.Task{
-				ID: fmt.Sprintf("%s-%d", j.spec.ID, i), Job: j.spec.ID, Queue: j.spec.Queue,
-				Priority: j.spec.Priority, Request: j.spec.PerPod, NodeSelector: j.spec.NodeSelector,
-				Created: e.now, Seq: e.seq,
+	if e.interleavedPods {
+		// Pod i of every arriving job, then pod i+1 of every job, and so on.
+		for i := 0; len(arriving) > 0; i++ {
+			var still []*jobRun
+			for _, j := range arriving {
+				e.createPod(j, i)
+				if i+1 < j.spec.Pods {
+					still = append(still, j)
+				}
 			}
-			e.seq++
-			j.job.Tasks = append(j.job.Tasks, t)
-			e.taskJob[t.ID] = j
-			e.pending[t.ID] = t
-			if i+1 < j.spec.Pods {
-				still = append(still, j)
+			arriving = still
+		}
+	} else {
+		for _, j := range arriving {
+			for i := range j.spec.Pods {
+				e.createPod(j, i)
 			}
 		}
-		arriving = still
 	}
 
 	// 2. Schedule.
